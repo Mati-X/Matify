@@ -148,12 +148,11 @@ export const AudioEngine = () => {
     }
   }, [seekRequest]);
 
-  // Volume & Mute
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
 
-    audio.volume = volume;
+    audio.volume = Math.pow(volume, 1.5) * 0.2;
     audio.muted = isMuted;
   }, [volume, isMuted]);
 
