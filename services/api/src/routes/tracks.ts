@@ -3,7 +3,7 @@ import { MultipartFile } from "@fastify/multipart";
 import { PutObjectCommand, DeleteObjectCommand } from "@aws-sdk/client-s3";
 import { and, asc, eq, ilike, or, sql } from "drizzle-orm";
 import { db } from "../db/index";
-import { favorites, playbackHistory, tracks } from "../db/schema";
+import { favorites, playbackHistory, tracks, artists } from "../db/schema";
 import { s3client } from "../lib/s3";
 import { redis } from "../lib/redis";
 import { LyricLine, parseLrc } from "../utils/lyricsParser";
@@ -120,11 +120,30 @@ export async function tracksRoutes(app: FastifyInstance) {
             return res.status(400).send({ error: "oldArtist and newArtist are required" });
         }
 
-        const updated = await db
-            .update(tracks)
-            .set({ artist: newArtist })
-            .where(eq(tracks.artist, oldArtist))
-            .returning();
+        const allTracks = await db.select().from(tracks);
+        const updated = [];
+        for (const t of allTracks) {
+            if (!t.artist) continue;
+            const parts = t.artist.split(/\s*(?:,|feat\.?|ft\.?|&)\s*/i).map((s) => s.trim()).filter(Boolean);
+            if (!parts.includes(oldArtist)) continue;
+            const nextParts: string[] = [];
+            for (const p of parts) {
+                const mapped = p === oldArtist ? newArtist.trim() : p;
+                if (mapped && !nextParts.includes(mapped)) nextParts.push(mapped);
+            }
+            const nextArtist = nextParts.join(", ");
+            const [row] = await db
+                .update(tracks)
+                .set({ artist: nextArtist })
+                .where(eq(tracks.id, t.id))
+                .returning();
+            if (row) updated.push(row);
+        }
+
+        const [existingNew] = await db.select().from(artists).where(eq(artists.name, newArtist));
+        if (!existingNew) {
+            await db.update(artists).set({ name: newArtist }).where(eq(artists.name, oldArtist));
+        }
 
         return res.status(200).send({ tracks: updated });
     });

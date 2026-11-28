@@ -8,6 +8,7 @@ import { playlistsRoutes } from "./routes/playlists";
 import { equalizerRoutes } from "./routes/equalizer";
 import { meRoutes } from "./routes/me";
 import { searchRoutes } from "./routes/search";
+import { artistsRoutes } from "./routes/artists";
 
 const app = Fastify({ logger: true });
 
@@ -40,6 +41,7 @@ app.register(playlistsRoutes, { prefix: "/playlists" });
 app.register(equalizerRoutes, { prefix: "/equalizer" });
 app.register(meRoutes, { prefix: "/me" });
 app.register(searchRoutes, { prefix: "/search" });
+app.register(artistsRoutes, { prefix: "/artists" });
 
 // Alias dla kompatybilności wstecznej (/api/track/upload -> /api/tracks/upload)
 app.post("/track/upload", async (req, res) => {

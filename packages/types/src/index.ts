@@ -52,3 +52,10 @@ export interface EqualizerPreset {
     isDefault: boolean;
     createdAt: string;
 }
+
+export interface Artist {
+    id: string;
+    name: string;
+    imageUrl?: string | null;
+    createdAt?: string;
+}
