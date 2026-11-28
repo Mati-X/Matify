@@ -32,6 +32,7 @@ export const playlists = pgTable("playlists", {
     description: varchar("description", { length: 512 }),
     userId: uuid("user_id").references(() => users.id, { onDelete: "cascade" }),
     isPublic: boolean("is_public").default(true).notNull(),
+    isOfficial: boolean("is_official").default(false).notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 

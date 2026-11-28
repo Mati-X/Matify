@@ -7,9 +7,10 @@ import { favorites, playbackHistory, tracks } from "../db/schema";
 import { s3client } from "../lib/s3";
 import { redis } from "../lib/redis";
 import { LyricLine, parseLrc } from "../utils/lyricsParser";
+import { requireAdmin } from "../utils/requireAdmin";
 
 export async function tracksRoutes(app: FastifyInstance) {
-    app.post("/upload", async (req, res) => {
+    app.post("/upload", { preHandler: requireAdmin }, async (req, res) => {
         const data: MultipartFile | undefined = await req.file();
         if (!data) {
             return res.status(400).send({ error: "No file uploaded" });
@@ -79,7 +80,88 @@ export async function tracksRoutes(app: FastifyInstance) {
         return res.status(200).send({ track });
     });
 
-    app.delete("/:id", async (req, res) => {
+    app.patch("/bulk/album", { preHandler: requireAdmin }, async (req, res) => {
+        const { oldAlbum, newAlbum, coverUrl, motion_cover_url } = req.body as {
+            oldAlbum: string;
+            newAlbum?: string;
+            coverUrl?: string | null;
+            motion_cover_url?: string | null;
+        };
+
+        if (!oldAlbum) {
+            return res.status(400).send({ error: "oldAlbum is required" });
+        }
+
+        const updates: Partial<typeof tracks.$inferInsert> = {};
+        if (newAlbum !== undefined) updates.album = newAlbum;
+        if (coverUrl !== undefined) updates.coverUrl = coverUrl;
+        if (motion_cover_url !== undefined) updates.motion_cover_url = motion_cover_url;
+
+        if (Object.keys(updates).length === 0) {
+            return res.status(400).send({ error: "No fields to update" });
+        }
+
+        const updated = await db
+            .update(tracks)
+            .set(updates)
+            .where(eq(tracks.album, oldAlbum))
+            .returning();
+
+        return res.status(200).send({ tracks: updated });
+    });
+
+    app.patch("/bulk/artist", { preHandler: requireAdmin }, async (req, res) => {
+        const { oldArtist, newArtist } = req.body as {
+            oldArtist: string;
+            newArtist: string;
+        };
+
+        if (!oldArtist || !newArtist) {
+            return res.status(400).send({ error: "oldArtist and newArtist are required" });
+        }
+
+        const updated = await db
+            .update(tracks)
+            .set({ artist: newArtist })
+            .where(eq(tracks.artist, oldArtist))
+            .returning();
+
+        return res.status(200).send({ tracks: updated });
+    });
+
+    app.patch("/:id", { preHandler: requireAdmin }, async (req, res) => {
+        const { id } = req.params as { id: string };
+        const { title, artist, album, trackNumber } = req.body as {
+            title?: string;
+            artist?: string | null;
+            album?: string | null;
+            trackNumber?: number | null;
+        };
+
+        const updates: Partial<typeof tracks.$inferInsert> = {};
+        if (title !== undefined) updates.title = title;
+        if (artist !== undefined) updates.artist = artist;
+        if (album !== undefined) updates.album = album;
+        if (trackNumber !== undefined) updates.trackNumber = trackNumber;
+
+        if (Object.keys(updates).length === 0) {
+            return res.status(400).send({ error: "No fields to update" });
+        }
+
+        const [updated] = await db
+            .update(tracks)
+            .set(updates)
+            .where(eq(tracks.id, id))
+            .returning();
+
+        if (!updated) {
+            return res.status(404).send({ error: "Track not found" });
+        }
+
+        return res.status(200).send({ track: updated });
+    });
+
+    app.delete("/:id", { preHandler: requireAdmin }, async (req, res) => {
         const { id } = req.params as { id: string };
         if (!id) {
             return res.status(400).send({ error: "No id provided" });
@@ -127,7 +209,7 @@ export async function tracksRoutes(app: FastifyInstance) {
         return { lyrics: track, parsed };
     });
 
-    app.put("/:id/lyrics", async (req, res) => {
+    app.put("/:id/lyrics", { preHandler: requireAdmin }, async (req, res) => {
         const { id } = req.params as { id: string };
         if (!id) {
             return res.status(400).send({ error: "Invalid track id" });
@@ -163,7 +245,7 @@ export async function tracksRoutes(app: FastifyInstance) {
         });
     });
 
-    app.post("/:id/motion", async (req, res) => {
+    app.post("/:id/motion", { preHandler: requireAdmin }, async (req, res) => {
         const { id } = req.params as { id: string };
         if (!id) {
             return res.status(400).send({ error: "Invalid track id" });
@@ -199,6 +281,38 @@ export async function tracksRoutes(app: FastifyInstance) {
         await redis.rpush("motion:jobs", JSON.stringify(motionJobPayload));
 
         return res.status(202).send({ message: "Motion cover uploaded and queued for processing" });
+    });
+
+    app.post("/:id/cover", { preHandler: requireAdmin }, async (req, res) => {
+        const { id } = req.params as { id: string };
+        const [track] = await db.select().from(tracks).where(eq(tracks.id, id));
+        if (!track) {
+            return res.status(404).send({ error: "Track not found" });
+        }
+
+        const data = await req.file();
+        if (!data) {
+            return res.status(400).send({ error: "No cover file provided" });
+        }
+
+        const key = `covers/admin-${id}-${Date.now()}-${data.filename}`;
+        await s3client.send(
+            new PutObjectCommand({
+                Bucket: "tracks",
+                Key: key,
+                Body: await data.toBuffer(),
+                ContentType: data.mimetype,
+            })
+        );
+
+        const coverUrl = `/storage/tracks/${key}`;
+        const [updated] = await db
+            .update(tracks)
+            .set({ coverUrl })
+            .where(eq(tracks.id, id))
+            .returning();
+
+        return res.status(200).send({ track: updated, coverUrl });
     });
 
     app.post("/:id/favorite", async (req, res) => {

@@ -6,15 +6,20 @@ import { playlistEntries, playlists, tracks, users } from "../db/schema";
 export async function playlistsRoutes(app: FastifyInstance) {
     app.post("/", async (req, res) => {
         await req.jwtVerify();
-        const userId = (req.user as { id: string }).id;
-        const { title, description, isPublic } = req.body as {
+        const user = req.user as { id: string; role?: string };
+        const { title, description, isPublic, isOfficial } = req.body as {
             title: string;
             description?: string;
             isPublic?: boolean;
+            isOfficial?: boolean;
         };
 
         if (!title) {
             return res.status(400).send({ error: "No title provided" });
+        }
+
+        if (isOfficial && user.role !== "admin") {
+            return res.status(403).send({ error: "Admin access required for official playlists" });
         }
 
         const [newPlaylist] = await db
@@ -22,12 +27,22 @@ export async function playlistsRoutes(app: FastifyInstance) {
             .values({
                 title,
                 description,
-                userId,
+                userId: user.id,
                 isPublic: isPublic ?? true,
+                isOfficial: Boolean(isOfficial),
             })
             .returning();
 
         return res.status(201).send({ playlist: newPlaylist });
+    });
+
+    app.get("/official", async () => {
+        const officialPlaylists = await db
+            .select()
+            .from(playlists)
+            .where(eq(playlists.isOfficial, true));
+
+        return { playlists: officialPlaylists };
     });
 
     app.get("/", async () => {
@@ -186,6 +201,27 @@ export async function playlistsRoutes(app: FastifyInstance) {
 
         const shuffledQueue = clusters.flat();
         return { queue: shuffledQueue };
+    });
+
+    app.delete("/:id/tracks/:entryId", async (req, res) => {
+        await req.jwtVerify();
+        const user = req.user as { id: string; role?: string };
+        const { id: playlistId, entryId } = req.params as { id: string; entryId: string };
+
+        const [playlist] = await db.select().from(playlists).where(eq(playlists.id, playlistId));
+        if (!playlist) {
+            return res.status(404).send({ error: "Playlist not found" });
+        }
+
+        if (playlist.userId && playlist.userId !== user.id && user.role !== "admin") {
+            return res.status(403).send({ error: "Not allowed" });
+        }
+
+        await db
+            .delete(playlistEntries)
+            .where(and(eq(playlistEntries.id, entryId), eq(playlistEntries.playlistId, playlistId)));
+
+        return res.status(200).send({ message: "Track removed from playlist" });
     });
 
     app.delete("/:id", async (req, res) => {
