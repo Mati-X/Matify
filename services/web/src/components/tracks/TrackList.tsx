@@ -13,6 +13,7 @@ interface TrackListProps {
     variant?: TrackListVariant;
     renderActions?: (track: TrackListItem, index: number) => React.ReactNode;
     color?: string;
+    className?: string;
 }
 
 function TrackList(props: TrackListProps) {
@@ -31,7 +32,7 @@ function TrackList(props: TrackListProps) {
         <div
             ref={containerRef}
             style={{ "--track-cols": gridTemplate } as React.CSSProperties}
-            className={`flex flex-col flex-1 select-none ${variant === "queue" ? "px-2" : "m-12"}`}
+            className={`flex flex-col flex-1 select-none ${props.className ?? (variant === "queue" ? "px-2" : "m-12")}`}
         >
             {config.showLegend && (
                 <TrackListHeader

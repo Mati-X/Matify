@@ -16,6 +16,24 @@ export const getLyrics = async (trackId: string): Promise<LyricLine[]> => {
     return data.parsed || [];
 };
 
+export interface ArtistProfile {
+    id: string;
+    name: string;
+    imageUrl?: string | null;
+}
+
+export const getAllArtists = async (): Promise<ArtistProfile[]> => {
+    const { data } = await api.get<{ artists: ArtistProfile[] }>("/artists");
+    return data.artists ?? [];
+};
+
+export const getArtistProfile = async (name: string): Promise<ArtistProfile | null> => {
+    const { data } = await api.get<{ artist: ArtistProfile | null }>(
+        `/artists/profile?name=${encodeURIComponent(name)}`
+    );
+    return data.artist ?? null;
+};
+
 export const recordPlay = async (trackId: string): Promise<void> => {
     await api.post(`/tracks/${trackId}/play`);
 };

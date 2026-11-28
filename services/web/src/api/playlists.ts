@@ -17,6 +17,11 @@ interface PlaylistEntryResponse {
     addedBy: { id: string; username: string } | null;
 }
 
+export async function getOfficialPlaylists(): Promise<Playlist[]> {
+    const {data} = await api.get<{playlists: Playlist[]}>("/playlists/official");
+    return data.playlists ?? [];
+}
+
 export async function getMyPlaylists(): Promise<Playlist[]> {
     const {data} = await api.get("/me/playlists");
     return data.playlists;
