@@ -35,8 +35,20 @@ export const useUIStore = create<UIStore>((set) => ({
     closeLyrics: () => set({isLyricsOpen: false}),
     tabs: [{id: 'home', title: 'Home', type: 'home'}],
     activeTabId: 'home',
-    openTab: (tab: Tab) => set((s) => ({tabs: [...s.tabs, tab]})),
-    closeTab: (tabId: string) => set((s) => ({tabs: s.tabs.filter((tab) => tab.id !== tabId)})),
+    openTab: (tab: Tab) =>
+        set((s) => ({
+            tabs: s.tabs.some((t) => t.id === tab.id) ? s.tabs : [...s.tabs, tab],
+            activeTabId: tab.id,
+        })),
+    closeTab: (tabId: string) =>
+        set((s) => {
+            const nextTabs = s.tabs.filter((tab) => tab.id !== tabId);
+            const nextActive =
+                s.activeTabId === tabId
+                    ? nextTabs[nextTabs.length - 1]?.id ?? 'home'
+                    : s.activeTabId;
+            return { tabs: nextTabs, activeTabId: nextActive };
+        }),
     setActiveTab: (tabId: string) => set({activeTabId: tabId}),
     toogleQueue: () => set((s) => ({isQueueOpen: !s.isQueueOpen})),
     closeQueue: () => set({isQueueOpen: false}),

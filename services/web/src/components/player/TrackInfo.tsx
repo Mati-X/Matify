@@ -1,10 +1,13 @@
 import type { Track } from "../../store/usePlayerStore";
+import { useUIStore } from "../../store/useUIStore";
+import { ArtistLinks } from "../tracks/ArtistLinks";
 
 interface TrackInfoProps {
   track: Track | null;
 }
 
 export function TrackInfo({ track }: TrackInfoProps) {
+  const openTab = useUIStore((s) => s.openTab);
   if (!track) {
     return (
         <div className="flex items-center gap-4 w-72 min-w-0">
@@ -19,9 +22,25 @@ export function TrackInfo({ track }: TrackInfoProps) {
     );
   }
 
+  const handleOpenAlbum = () => {
+    if (!track.album) return;
+    openTab({
+      id: `album:${track.album}`,
+      title: track.album,
+      type: "album",
+      entityId: track.album,
+    });
+  };
+
   return (
     <div className="flex items-center gap-4 min-w-0">
-        <div className="relative size-20 shrink-0 rounded-2xl overflow-hidden shadow-2xl">
+        <button
+            type="button"
+            onClick={handleOpenAlbum}
+            disabled={!track.album}
+            title={track.album ? `Go to album: ${track.album}` : undefined}
+            className={`relative size-20 shrink-0 rounded-2xl overflow-hidden shadow-2xl ${track.album ? "cursor-pointer hover:brightness-110 transition" : "cursor-default"}`}
+        >
             {track.coverUrl ? (
                 <img
                     src={track.coverUrl}
@@ -39,15 +58,29 @@ export function TrackInfo({ track }: TrackInfoProps) {
                     loop
                     muted
                     playsInline
-                    className="absolute inset-0 size-20   transition-opacity duration-700"
+                    className="absolute inset-0 size-20 transition-opacity duration-700"
                     onCanPlay={(e) => (e.currentTarget.style.opacity = "1")}
                     style={{ opacity: 0 }}
                 />
             )}
-        </div>
+        </button>
       <div className="flex flex-col gap-0.5 overflow-hidden min-w-0 flex-1">
-        <p className="font-semibold text-base text-neutral-100 truncate">{track.title}</p>
-        <p className="text-sm text-neutral-400 truncate">{track.artist || "Unknown artist"}</p>
+        {track.album ? (
+          <button
+            type="button"
+            onClick={handleOpenAlbum}
+            className="font-semibold text-base text-neutral-100 truncate text-left hover:underline cursor-pointer"
+          >
+            {track.title}
+          </button>
+        ) : (
+          <p className="font-semibold text-base text-neutral-100 truncate">{track.title}</p>
+        )}
+        {track.artist ? (
+          <ArtistLinks artist={track.artist} className="truncate text-sm text-neutral-400" />
+        ) : (
+          <p className="text-sm text-neutral-400 truncate">Unknown artist</p>
+        )}
       </div>
     </div>
   );
