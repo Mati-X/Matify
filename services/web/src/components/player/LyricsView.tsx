@@ -1,7 +1,7 @@
 import { usePlayerStore } from "../../store/usePlayerStore.ts";
 import { useUIStore } from "../../store/useUIStore.ts";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Minimize2 } from "lucide-react";
+import { Minimize2, Music2 } from "lucide-react";
 import type { LyricLine, LyricWord } from "../../api/tracks.ts";
 import InstrumentalDots from "./InstrumentalDots.tsx";
 import LyricsBackgroundShader from "./LyricsBackgroundShader.tsx";
@@ -365,7 +365,27 @@ function LyricsView({ isFullscreen = false }: { isFullscreen?: boolean }) {
                 </button>
             )}
 
-            {lyrics.length !== 0 && (
+            {loading ? (
+                <div className="flex-1 flex items-center justify-center relative z-10 text-white/50 text-lg font-medium">
+                    Loading...
+                </div>
+            ) : lyrics.length === 0 ? (
+                !isFullscreen && (
+                    <div className="flex-1 flex flex-col items-center justify-center relative z-10 text-center px-6 gap-3">
+                        <div className="w-14 h-14 rounded-2xl bg-white/10 backdrop-blur-md border border-white/10 flex items-center justify-center text-white/60">
+                            <Music2 className="w-7 h-7" />
+                        </div>
+                        <p className="text-xl font-semibold text-white/80">
+                            Brak tekstu dla tego utworu
+                        </p>
+                        {currentTrack && (
+                            <p className="text-sm text-white/45">
+                                {currentTrack.artist} — {currentTrack.title}
+                            </p>
+                        )}
+                    </div>
+                )
+            ) : (
                 <div
                     className={`overflow-y-auto flex flex-col py-48 relative z-10 [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none] ${
                         isFullscreen
@@ -382,10 +402,7 @@ function LyricsView({ isFullscreen = false }: { isFullscreen?: boolean }) {
                     onTouchMove={handleUserScroll}
                     ref={scrollContainerRef}
                 >
-                    {loading ? (
-                        <div className="text-neutral-500">Loading...</div>
-                    ) : (
-                        lyrics.map((line, i) => {
+                    {lyrics.map((line, i) => {
                             const isActive = i === activeIndex;
                             const isPast = activeIndex !== -1 && i < activeIndex;
                             const isInstrumental =
@@ -496,9 +513,8 @@ function LyricsView({ isFullscreen = false }: { isFullscreen?: boolean }) {
                                         <span>{line.text}</span>
                                     )}
                                 </div>
-                            );
-                        })
-                    )}
+                        );
+                    })}
                 </div>
             )}
 

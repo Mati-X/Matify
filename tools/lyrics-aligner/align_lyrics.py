@@ -334,10 +334,15 @@ def align_track_lyrics(
     lrc_text: str,
     language: str | None = None,
     ctc_aligner: ctc.AlignmentSingleton | None = None,
+    offset: float = 0.0,
 ) -> str:
     parsed = parse_plain_lrc(lrc_text)
     if not parsed:
         return lrc_text
+
+    if offset != 0.0:
+        for line in parsed:
+            line.time = max(0.0, line.time + offset)
 
     audio = load_audio(str(audio_path))
     total_dur = len(audio) / SAMPLE_RATE
@@ -353,11 +358,6 @@ def align_track_lyrics(
     if ctc_aligner is not None:
         print("  Generating CTC phoneme emissions...")
         full_emissions, stride = ctc.generate_emissions(ctc_aligner.alignment_model, audio)
-        offset = estimate_global_offset(parsed, full_emissions, stride, total_dur, ctc_aligner, iso3_lang)
-        if offset != 0.0:
-            print(f"  Detected LRCLIB global offset: {offset:+.2f}s — adjusting line windows")
-            for line in parsed:
-                line.time = max(0.0, line.time + offset)
 
     raw_entries: list[tuple[float, int | None, list[WordTiming] | None, str]] = []
     prev_line_time = 0.0
@@ -493,6 +493,7 @@ def main() -> None:
     parser.add_argument("--force", action="store_true", help="Re-align tracks that already have word tags")
     parser.add_argument("--dry-run", action="store_true", help="Preview output without updating database")
     parser.add_argument("--no-demucs", action="store_true", help="Skip Demucs vocal separation")
+    parser.add_argument("--offset", type=float, default=0.0, help="Manual time offset in seconds applied to LRC line anchors")
     args = parser.parse_args()
 
     repo_root = Path(__file__).resolve().parents[2]
@@ -580,6 +581,7 @@ def main() -> None:
                     synced_lyrics,
                     language=args.language,
                     ctc_aligner=ctc_aligner,
+                    offset=args.offset,
                 )
 
             print("Preview (first 6 lines):")
