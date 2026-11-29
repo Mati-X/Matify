@@ -6,6 +6,7 @@ interface LyricsBackgroundShaderProps {
     motionCoverUrl?: string | null;
     colorPalette?: Record<string, string> | null;
     reducedMotion?: boolean;
+    onVideoElement?: (video: HTMLVideoElement | null) => void;
 }
 
 export default function LyricsBackgroundShader({
@@ -13,6 +14,7 @@ export default function LyricsBackgroundShader({
     motionCoverUrl,
     colorPalette,
     reducedMotion = false,
+    onVideoElement,
 }: LyricsBackgroundShaderProps) {
     const canvasRef = useRef<HTMLCanvasElement | null>(null);
     const kawarpRef = useRef<Kawarp | null>(null);
@@ -125,7 +127,10 @@ export default function LyricsBackgroundShader({
                 className="w-full h-full block pointer-events-none"
             />
             <video
-                ref={videoRef}
+                ref={(el) => {
+                    videoRef.current = el;
+                    onVideoElement?.(el);
+                }}
                 crossOrigin="anonymous"
                 autoPlay
                 loop

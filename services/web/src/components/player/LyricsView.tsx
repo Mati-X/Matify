@@ -192,6 +192,8 @@ function LyricsView({ isFullscreen = false }: { isFullscreen?: boolean }) {
     const cycleRepeatMode = usePlayerStore((state) => state.cycleRepeatMode);
     const closeFullscreen = useUIStore((state) => state.closeFullscreen);
     const reducedMotion = usePrefersReducedMotion();
+    const bgVideoRef = useRef<HTMLVideoElement | null>(null);
+    const coverVideoRef = useRef<HTMLVideoElement | null>(null);
 
     const [lyrics, setLyrics] = useState<LyricLine[]>([]);
     const [loading, setLoading] = useState(true);
@@ -347,6 +349,9 @@ function LyricsView({ isFullscreen = false }: { isFullscreen?: boolean }) {
                     motionCoverUrl={currentTrack?.motion_cover_url}
                     colorPalette={currentTrack?.colorPalette}
                     reducedMotion={reducedMotion}
+                    onVideoElement={(el) => {
+                        bgVideoRef.current = el;
+                    }}
                 />
             </div>
 
@@ -362,8 +367,10 @@ function LyricsView({ isFullscreen = false }: { isFullscreen?: boolean }) {
 
             {lyrics.length !== 0 && (
                 <div
-                    className={`flex-1 overflow-y-auto flex flex-col py-48 relative z-10 [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none] ${
-                        isFullscreen ? "px-12" : "px-12 md:px-20 max-w-5xl mx-auto w-full"
+                    className={`overflow-y-auto flex flex-col py-48 relative z-10 [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none] ${
+                        isFullscreen
+                            ? "flex-[1.35] px-12 lg:pl-20 lg:pr-6"
+                            : "flex-1 px-12 md:px-20 max-w-5xl mx-auto w-full"
                     }`}
                     style={{
                         maskImage:
@@ -449,10 +456,10 @@ function LyricsView({ isFullscreen = false }: { isFullscreen?: boolean }) {
                                             ? { color: plainTextColor }
                                             : {}),
                                     }}
-                                    className={`max-w-[92%] tracking-[-0.025em] leading-[1.2] py-5 md:py-6 cursor-pointer transition-opacity duration-300 ease-[cubic-bezier(0.23,1,0.32,1)] ${
+                                    className={`max-w-[92%] tracking-[-0.025em] cursor-pointer transition-opacity duration-300 ease-[cubic-bezier(0.23,1,0.32,1)] ${
                                         isFullscreen
-                                            ? "text-4xl md:text-5xl xl:text-[3.25rem]"
-                                            : "text-4xl md:text-5xl xl:text-[3.5rem]"
+                                            ? "text-3xl md:text-4xl xl:text-[2.75rem] leading-[1.22] py-4"
+                                            : "text-4xl md:text-5xl xl:text-[3.5rem] leading-[1.2] py-5 md:py-6"
                                     } ${
                                         isSecondSinger
                                             ? "self-end text-right"
@@ -496,9 +503,9 @@ function LyricsView({ isFullscreen = false }: { isFullscreen?: boolean }) {
             )}
 
             {isFullscreen && (
-                <div className="flex-1 hidden lg:flex flex-col items-center justify-center px-12 relative z-10">
-                    <div className="w-full max-w-[500px] xl:max-w-[540px] flex flex-col">
-                        <div className="aspect-square w-full rounded-2xl overflow-hidden relative shadow-2xl bg-neutral-900/60">
+                <div className="flex-1 hidden lg:flex flex-col items-center justify-center px-6 relative z-10">
+                    <div className="w-[min(36vw,640px)] max-w-full flex flex-col">
+                        <div className="aspect-square w-full rounded-xl overflow-hidden relative shadow-2xl bg-neutral-900/60">
                             {currentTrack?.coverUrl && (
                                 <img
                                     src={currentTrack.coverUrl}
@@ -508,50 +515,61 @@ function LyricsView({ isFullscreen = false }: { isFullscreen?: boolean }) {
                             )}
                             {currentTrack?.motion_cover_url && (
                                 <video
+                                    ref={coverVideoRef}
                                     src={currentTrack.motion_cover_url}
                                     autoPlay
                                     loop
                                     muted
                                     playsInline
+                                    onLoadedData={() => {
+                                        const bg = bgVideoRef.current;
+                                        const cover = coverVideoRef.current;
+                                        if (bg && cover && bg.readyState >= 2) {
+                                            cover.currentTime = bg.currentTime;
+                                        }
+                                    }}
+                                    onTimeUpdate={() => {
+                                        const bg = bgVideoRef.current;
+                                        const cover = coverVideoRef.current;
+                                        if (bg && cover && bg.readyState >= 2 && Math.abs(cover.currentTime - bg.currentTime) > 0.1) {
+                                            cover.currentTime = bg.currentTime;
+                                        }
+                                    }}
                                     className="absolute inset-0 w-full h-full object-cover"
                                 />
                             )}
                         </div>
 
-                        {currentTrack && (
-                            <div className="mt-6 min-w-0">
-                                <h2 className="text-3xl font-bold text-white tracking-[-0.02em] truncate">
-                                    {currentTrack.title}
-                                </h2>
-                                <p className="text-lg text-white/75 font-medium mt-1 truncate">
-                                    {currentTrack.artist || "Unknown Artist"}
-                                </p>
-                                {currentTrack.album && currentTrack.album !== "Unknown Album" && (
-                                    <p className="text-sm text-white/45 mt-0.5 truncate">
-                                        {currentTrack.album}
-                                    </p>
-                                )}
-                            </div>
-                        )}
-
-                        <div className="mt-6 flex flex-col gap-3">
+                        <div className="mt-5">
                             <ProgressBar
                                 currentTime={currentTime}
                                 duration={duration}
                                 onSeek={seek}
                             />
-                            <div className="flex justify-center">
-                                <Controls
-                                    isPlaying={isPlaying}
-                                    isShuffled={isShuffled}
-                                    repeatMode={repeatMode}
-                                    onTogglePlay={togglePlay}
-                                    onPrev={prevTrack}
-                                    onNext={nextTrack}
-                                    onToggleShuffle={toggleShuffle}
-                                    onCycleRepeat={cycleRepeatMode}
-                                />
+                        </div>
+
+                        {currentTrack && (
+                            <div className="mt-4 text-center min-w-0">
+                                <h2 className="text-3xl xl:text-4xl font-bold text-white tracking-[-0.02em] truncate">
+                                    {currentTrack.title}
+                                </h2>
+                                <p className="text-lg text-white/75 font-medium mt-1 truncate">
+                                    {currentTrack.artist || "Unknown Artist"}
+                                </p>
                             </div>
+                        )}
+
+                        <div className="mt-5 flex justify-center scale-125 origin-center">
+                            <Controls
+                                isPlaying={isPlaying}
+                                isShuffled={isShuffled}
+                                repeatMode={repeatMode}
+                                onTogglePlay={togglePlay}
+                                onPrev={prevTrack}
+                                onNext={nextTrack}
+                                onToggleShuffle={toggleShuffle}
+                                onCycleRepeat={cycleRepeatMode}
+                            />
                         </div>
                     </div>
                 </div>
