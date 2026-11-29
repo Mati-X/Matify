@@ -7,6 +7,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
+import ctc_forced_aligner as ctc
 import numpy as np
 import psycopg
 import stable_whisper
@@ -19,6 +20,19 @@ LINE_REGEX = re.compile(r"^\[(\d{1,3}):(\d{2}(?:\.\d+)?)\]\s*(.*)$")
 SINGER_PREFIX_REGEX = re.compile(r"^v([12]):\s*(.*)$", re.IGNORECASE)
 WORD_TAG_REGEX = re.compile(r"<\d{1,3}:\d{2}(?:\.\d+)?>")
 INSTRUMENTAL_TOKENS = {"", "···", "♪", "..."}
+WHISPER_TO_ISO3 = {
+    "pl": "pol",
+    "en": "eng",
+    "de": "deu",
+    "fr": "fra",
+    "es": "spa",
+    "it": "ita",
+    "pt": "por",
+    "ru": "rus",
+    "uk": "ukr",
+    "ja": "jpn",
+    "ko": "kor",
+}
 
 
 @dataclass
@@ -70,14 +84,14 @@ def detect_track_language(model, audio: np.ndarray, first_lyric_time: float) -> 
     return max(probs, key=probs.get)
 
 
-def separate_vocals(local_audio: Path, tmp_dir: str) -> Path:
+def separate_vocals(local_audio: Path, tmp_dir: str, demucs_model: str = "htdemucs_ft") -> Path:
     cmd = [
         sys.executable,
         "-m",
         "demucs",
         "--two-stems=vocals",
         "-n",
-        "htdemucs",
+        demucs_model,
         "-d",
         "cuda" if torch.cuda.is_available() else "cpu",
         "-o",
@@ -86,6 +100,41 @@ def separate_vocals(local_audio: Path, tmp_dir: str) -> Path:
     ]
     subprocess.run(cmd, check=True)
     return next(Path(tmp_dir).rglob("vocals.wav"))
+
+
+def align_line_with_ctc(
+    ctc_aligner: ctc.AlignmentSingleton,
+    line_emissions: np.ndarray,
+    stride: int,
+    align_text: str,
+    slice_start: float,
+    iso3_lang: str,
+) -> list[WordTiming]:
+    tokens_starred, text_starred = ctc.preprocess_text(
+        align_text,
+        romanize=True,
+        language=iso3_lang,
+        split_size="word",
+    )
+    segments, scores, blank_token = ctc.get_alignments(
+        line_emissions,
+        tokens_starred,
+        ctc_aligner.alignment_tokenizer,
+    )
+    spans = ctc.get_spans(tokens_starred, segments, blank_token)
+    results = ctc.postprocess_results(text_starred, spans, stride, scores)
+
+    words: list[WordTiming] = []
+    prev_start = slice_start
+    for item in results:
+        text = str(item["text"]).strip()
+        if not text:
+            continue
+        w_start = max(prev_start, slice_start + float(item["start"]))
+        w_end = max(w_start + 0.05, slice_start + float(item["end"]))
+        prev_start = w_start
+        words.append(WordTiming(start=w_start, end=w_end, text=text))
+    return words
 
 
 def spread_tied_words(words: list[WordTiming], line_end_limit: float) -> list[WordTiming]:
@@ -155,6 +204,7 @@ def align_track_lyrics(
     audio_path: Path,
     lrc_text: str,
     language: str | None = None,
+    ctc_aligner: ctc.AlignmentSingleton | None = None,
 ) -> str:
     parsed = parse_plain_lrc(lrc_text)
     if not parsed:
@@ -167,6 +217,13 @@ def align_track_lyrics(
         first_lyric = next((l.time for l in parsed if l.text not in INSTRUMENTAL_TOKENS), 0.0)
         language = detect_track_language(model, audio, first_lyric)
         print(f"  Detected language: {language}")
+
+    iso3_lang = WHISPER_TO_ISO3.get(language, "eng")
+    full_emissions = None
+    stride = 20
+    if ctc_aligner is not None:
+        print("  Generating CTC phoneme emissions...")
+        full_emissions, stride = ctc.generate_emissions(ctc_aligner.alignment_model, audio)
 
     out_lines: list[str] = []
     prev_line_time = 0.0
@@ -193,38 +250,52 @@ def align_track_lyrics(
 
         align_text = re.sub(r"(?<=\w)-(?=\w)", "- ", line.text)
         expected_tokens = align_text.split()
-
-        try:
-            result = model.align(
-                chunk,
-                align_text,
-                language=language,
-                fast_mode=True,
-                vad=False,
-                verbose=None,
-            )
-            aligned_words = result.all_words()
-        except Exception as exc:
-            print(f"  [warn] Line {i} align failed ({exc}), keeping plain LRC")
-            aligned_words = []
-
-        if not aligned_words:
-            t = max(prev_line_time, line.time)
-            prev_line_time = t
-            prefix = f"v{line.singer}: " if line.singer in (1, 2) else ""
-            out_lines.append(f"[{format_ts(t)}] {prefix}{line.text}")
-            continue
-
         words: list[WordTiming] = []
-        prev_start = slice_start
-        for w in aligned_words:
-            text = w.word.strip()
-            if not text:
-                continue
-            w_start = max(prev_start, slice_start + float(w.start))
-            w_end = max(w_start + 0.05, slice_start + float(w.end))
-            prev_start = w_start
-            words.append(WordTiming(start=w_start, end=w_end, text=text))
+
+        # Primary: phoneme-level CTC forced alignment
+        if ctc_aligner is not None and full_emissions is not None:
+            try:
+                f_start = max(0, int(slice_start * 1000 / stride))
+                f_end = min(len(full_emissions), int(slice_end * 1000 / stride))
+                if f_end > f_start + 2:
+                    ctc_words = align_line_with_ctc(
+                        ctc_aligner,
+                        full_emissions[f_start:f_end],
+                        stride,
+                        align_text,
+                        slice_start,
+                        iso3_lang,
+                    )
+                    if len(ctc_words) == len(expected_tokens):
+                        words = ctc_words
+            except Exception as exc:
+                print(f"  [warn] Line {i} CTC failed ({exc}), falling back to Whisper")
+
+        # Fallback: Whisper large-v3-turbo alignment
+        if not words:
+            try:
+                result = model.align(
+                    chunk,
+                    align_text,
+                    language=language,
+                    fast_mode=True,
+                    vad=False,
+                    verbose=None,
+                )
+                aligned_words = result.all_words()
+            except Exception as exc:
+                print(f"  [warn] Line {i} Whisper align failed ({exc}), keeping plain LRC")
+                aligned_words = []
+
+            prev_start = slice_start
+            for w in aligned_words:
+                text = w.word.strip()
+                if not text:
+                    continue
+                w_start = max(prev_start, slice_start + float(w.start))
+                w_end = max(w_start + 0.05, slice_start + float(w.end))
+                prev_start = w_start
+                words.append(WordTiming(start=w_start, end=w_end, text=text))
 
         if not words:
             t = max(prev_line_time, line.time)
@@ -266,7 +337,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Bake Enhanced LRC word timestamps via Demucs + stable-ts")
     parser.add_argument("--limit", type=int, default=5, help="Max tracks to process")
     parser.add_argument("--track-id", type=str, default=None, help="Specific track UUID")
-    parser.add_argument("--model", type=str, default="medium", help="Whisper model size (small, medium, large-v3-turbo)")
+    parser.add_argument("--model", type=str, default="large-v3-turbo", help="Whisper model size (small, medium, large-v3-turbo)")
+    parser.add_argument("--demucs-model", type=str, default="htdemucs_ft", help="Demucs model (htdemucs, htdemucs_ft)")
+    parser.add_argument("--aligner", type=str, default="ctc", choices=["ctc", "whisper"], help="Primary word aligner")
     parser.add_argument("--language", type=str, default=None, help="Force language code (e.g. pl, en)")
     parser.add_argument("--force", action="store_true", help="Re-align tracks that already have word tags")
     parser.add_argument("--dry-run", action="store_true", help="Preview output without updating database")
@@ -291,6 +364,10 @@ def main() -> None:
     device = "cuda" if torch.cuda.is_available() else "cpu"
     print(f"Loading stable-whisper '{args.model}' on {device}...")
     model = stable_whisper.load_model(args.model, device=device)
+    ctc_aligner = None
+    if args.aligner == "ctc":
+        print("Loading ctc-forced-aligner (MMS-300M)...")
+        ctc_aligner = ctc.AlignmentSingleton()
 
     with psycopg.connect(db_url) as conn:
         with conn.cursor() as cur:
@@ -345,14 +422,15 @@ def main() -> None:
                 if args.no_demucs:
                     target_audio = local_audio
                 else:
-                    print("  Separating vocals with Demucs (htdemucs)...")
-                    target_audio = separate_vocals(local_audio, tmp_dir)
+                    print(f"  Separating vocals with Demucs ({args.demucs_model})...")
+                    target_audio = separate_vocals(local_audio, tmp_dir, args.demucs_model)
 
                 enhanced_lrc = align_track_lyrics(
                     model,
                     target_audio,
                     synced_lyrics,
                     language=args.language,
+                    ctc_aligner=ctc_aligner,
                 )
 
             print("Preview (first 6 lines):")
