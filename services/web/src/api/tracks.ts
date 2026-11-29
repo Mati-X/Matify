@@ -1,9 +1,17 @@
 import {api} from "./client.ts";
 import type {Track} from "../store/usePlayerStore.ts";
 
+export interface LyricWord {
+    start: number;
+    end: number;
+    text: string;
+}
+
 export interface LyricLine {
     time: number; // czas w sekundach
     text: string;
+    singer?: 1 | 2;
+    words?: LyricWord[];
 }
 
 export const getTracks = async () => {

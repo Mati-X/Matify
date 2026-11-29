@@ -1,0 +1,11 @@
+[project]
+name = "matify-lyrics-aligner"
+version = "0.1.0"
+description = "Forced alignment pipeline for Matify Enhanced LRC word-by-word lyrics"
+requires-python = ">=3.11,<3.13"
+dependencies = [
+    "stable-ts>=2.17.0",
+    "minio>=7.2.0",
+    "psycopg[binary]>=3.1.0",
+    "python-dotenv>=1.0.0",
+]

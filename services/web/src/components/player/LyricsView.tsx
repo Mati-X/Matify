@@ -1,160 +1,386 @@
-import {usePlayerStore} from "../../store/usePlayerStore.ts";
-import {useEffect, useRef, useState} from "react";
-import type {LyricLine} from "../../api/tracks.ts";
+import { usePlayerStore } from "../../store/usePlayerStore.ts";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { LyricLine, LyricWord } from "../../api/tracks.ts";
 import InstrumentalDots from "./InstrumentalDots.tsx";
+
+const SWEEP_GRADIENT =
+    "linear-gradient(90deg, rgba(255,255,255,0.98) 0%, rgba(255,255,255,0.98) 38%, rgba(255,255,255,0.3) 62%, rgba(255,255,255,0.3) 100%)";
+
+function clamp01(value: number): number {
+    return value < 0 ? 0 : value > 1 ? 1 : value;
+}
+
+function usePrefersReducedMotion(): boolean {
+    const [reduced, setReduced] = useState(() =>
+        typeof window !== "undefined"
+            ? window.matchMedia("(prefers-reduced-motion: reduce)").matches
+            : false
+    );
+
+    useEffect(() => {
+        const mediaQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+        const onChange = (e: MediaQueryListEvent) => setReduced(e.matches);
+        mediaQuery.addEventListener("change", onChange);
+        return () => mediaQuery.removeEventListener("change", onChange);
+    }, []);
+
+    return reduced;
+}
+
+interface WordLineProps {
+    words: LyricWord[];
+    isActive: boolean;
+    isPast: boolean;
+    isPlaying: boolean;
+    currentTime: number;
+    reducedMotion: boolean;
+    alignRight?: boolean;
+}
+
+function WordByWordLine({
+    words,
+    isActive,
+    isPast,
+    isPlaying,
+    currentTime,
+    reducedMotion,
+    alignRight = false,
+}: WordLineProps) {
+    const wordRefs = useRef<(HTMLSpanElement | null)[]>([]);
+    const anchorRef = useRef({ time: currentTime, perf: performance.now() });
+    const lineEndTime = words[words.length - 1]?.end ?? 0;
+
+    useEffect(() => {
+        anchorRef.current = { time: currentTime, perf: performance.now() };
+    }, [currentTime, isPlaying]);
+
+    useEffect(() => {
+        const getLiveTime = (): number => {
+            const audioEl = document.querySelector("audio");
+            if (audioEl && !Number.isNaN(audioEl.currentTime)) {
+                return audioEl.currentTime;
+            }
+            const elapsed = isPlaying ? (performance.now() - anchorRef.current.perf) / 1000 : 0;
+            return anchorRef.current.time + elapsed;
+        };
+
+        const applyWords = (time: number): boolean => {
+            let anyInProgress = false;
+
+            for (let i = 0; i < words.length; i++) {
+                const el = wordRefs.current[i];
+                if (!el) continue;
+
+                const word = words[i];
+                let progress: number;
+
+                if (!isActive && !isPast) {
+                    progress = 0;
+                } else if (isPast && time >= lineEndTime) {
+                    progress = 1;
+                } else {
+                    const dur = Math.max(0.05, word.end - word.start);
+                    progress = clamp01((time - word.start) / dur);
+                }
+
+                if (progress > 0 && progress < 1) {
+                    anyInProgress = true;
+                }
+
+                el.style.backgroundPosition = `${(1 - progress) * 100}% 0`;
+
+                if ((isActive || (isPast && time < lineEndTime)) && !reducedMotion) {
+                    const isCurrentWord = progress > 0 && progress < 1;
+                    const lift = isCurrentWord ? Math.sin(progress * Math.PI) : 0;
+                    el.style.transform = `translate3d(0, ${(-1.25 * lift).toFixed(2)}px, 0)`;
+                } else {
+                    el.style.transform = "translate3d(0, 0, 0)";
+                }
+            }
+
+            return anyInProgress;
+        };
+
+        const initialTime = getLiveTime();
+        const stillInProgress = applyWords(initialTime);
+        const needsLoop = isPlaying && (isActive || (isPast && (stillInProgress || initialTime < lineEndTime)));
+
+        if (!needsLoop) return;
+
+        let rafId = 0;
+        const tick = () => {
+            const liveTime = getLiveTime();
+            const active = applyWords(liveTime);
+            if (isActive || active || liveTime < lineEndTime) {
+                rafId = requestAnimationFrame(tick);
+            }
+        };
+
+        rafId = requestAnimationFrame(tick);
+        return () => cancelAnimationFrame(rafId);
+    }, [words, isActive, isPast, isPlaying, reducedMotion, lineEndTime]);
+
+    return (
+        <span className={`inline-flex flex-wrap gap-y-1 ${alignRight ? "justify-end" : ""}`}>
+            {words.map((word, idx) => {
+                const isLast = idx === words.length - 1;
+                const noTrailingSpace = word.text.endsWith("-") || isLast;
+                return (
+                    <span
+                        key={`${word.start}-${idx}`}
+                        ref={(el) => {
+                            wordRefs.current[idx] = el;
+                        }}
+                        className={`inline-block bg-clip-text text-transparent select-none ${
+                            noTrailingSpace ? "" : "mr-[0.26em]"
+                        }`}
+                        style={{
+                            backgroundImage: SWEEP_GRADIENT,
+                            backgroundSize: "260% 100%",
+                            backgroundPosition: isPast ? "0% 0" : "100% 0",
+                            WebkitBackgroundClip: "text",
+                            WebkitTextFillColor: "transparent",
+                            willChange: isActive && !reducedMotion ? "transform, background-position" : "auto",
+                        }}
+                    >
+                        {word.text}
+                    </span>
+                );
+            })}
+        </span>
+    );
+}
 
 function LyricsView() {
     const currentTrack = usePlayerStore((state) => state.currentTrack);
     const currentTime = usePlayerStore((state) => state.currentTime);
+    const isPlaying = usePlayerStore((state) => state.isPlaying);
     const seek = usePlayerStore((state) => state.seek);
-    const duration  = usePlayerStore((state) => state.duration);
+    const duration = usePlayerStore((state) => state.duration);
+    const reducedMotion = usePrefersReducedMotion();
 
     const [lyrics, setLyrics] = useState<LyricLine[]>([]);
     const [loading, setLoading] = useState(true);
 
     const [isUserScrolling, setIsUserScrolling] = useState(false);
+    const scrollTimeoutRef = useRef<number | null>(null);
     const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+    const activeLineRef = useRef<HTMLDivElement | null>(null);
 
     useEffect(() => {
         if (!currentTrack) return;
+        let cancelled = false;
         setLoading(true);
+
         fetch(`/api/tracks/${currentTrack.id}/lyrics`)
             .then((res) => res.json())
-            .then((lyrics) => {
-                const parsed: LyricLine[] = lyrics.parsed;
-                if ((parsed.length > 0) && (parsed[0].time > 3))
-                {
-                    parsed.unshift({ time: 0, text: "···" } as LyricLine);
+            .then((data) => {
+                if (cancelled) return;
+                const parsed: LyricLine[] = Array.isArray(data.parsed) ? [...data.parsed] : [];
+                if (parsed.length > 0 && parsed[0].time > 3) {
+                    parsed.unshift({ time: 0, text: "···" });
                 }
-                if((parsed.length > 0)  && (duration > 0) &&  (duration - parsed[parsed.length - 1].time > 3))
-                     parsed.push({ time: duration, text: "···" } as LyricLine);
+                if (parsed.length > 0 && duration > 0 && duration - parsed[parsed.length - 1].time > 3) {
+                    parsed.push({ time: duration, text: "···" });
+                }
 
                 setLyrics(parsed);
-                console.log(currentTrack)
-                console.log(lyrics.parsed);
                 setLoading(false);
+            })
+            .catch(() => {
+                if (!cancelled) {
+                    setLyrics([]);
+                    setLoading(false);
+                }
             });
-    }, [currentTrack]);
 
+        return () => {
+            cancelled = true;
+        };
+    }, [currentTrack, duration]);
 
+    const activeIndex = useMemo(() => {
+        return lyrics.findIndex((line, i) => {
+            const nextTime = lyrics[i + 1]?.time ?? Infinity;
+            return currentTime >= line.time && currentTime < nextTime;
+        });
+    }, [lyrics, currentTime]);
 
-    const activeIndex = lyrics.findIndex((line, i) => {
-        const nextTime = lyrics[i + 1]?.time ?? Infinity;
-        return currentTime >= line.time && currentTime < nextTime;
-    });
-
-    const activeLineRef = useRef<HTMLDivElement | null>(null);
-
+    const handleUserScroll = () => {
+        setIsUserScrolling(true);
+        if (scrollTimeoutRef.current !== null) {
+            window.clearTimeout(scrollTimeoutRef.current);
+        }
+        scrollTimeoutRef.current = window.setTimeout(() => {
+            setIsUserScrolling(false);
+        }, 3500);
+    };
 
     useEffect(() => {
+        return () => {
+            if (scrollTimeoutRef.current !== null) {
+                window.clearTimeout(scrollTimeoutRef.current);
+            }
+        };
+    }, []);
+
+    useEffect(() => {
+        if (isUserScrolling) return;
         const lineEl = activeLineRef.current;
         const containerEl = scrollContainerRef.current;
         if (!lineEl || !containerEl) return;
 
-        const lineRect = lineEl.getBoundingClientRect();
-        const containerRect = containerEl.getBoundingClientRect();
+        const targetTop =
+            lineEl.offsetTop - containerEl.clientHeight * 0.42 + lineEl.clientHeight / 2;
 
-        const isVisible =
-            lineRect.top >= containerRect.top &&
-            lineRect.bottom <= containerRect.bottom;
-
-        if (isVisible) {
-            setIsUserScrolling(false);
-            lineEl.scrollIntoView({ behavior: "smooth", block: "center" });
+        if (reducedMotion) {
+            containerEl.scrollTop = targetTop;
+            return;
         }
-    }, [activeIndex]);
 
-    useEffect(() => {
-        activeLineRef.current?.scrollIntoView({
-            behavior: "smooth",
-            block: "center",
-        });
-    }, [activeIndex]);
+        let rafId = 0;
+        let lastTime = performance.now();
+
+        const step = (now: number) => {
+            const dt = Math.min(0.05, (now - lastTime) / 1000);
+            lastTime = now;
+
+            const current = containerEl.scrollTop;
+            const diff = targetTop - current;
+            if (Math.abs(diff) < 0.5) {
+                containerEl.scrollTop = targetTop;
+                return;
+            }
+
+            // Critically-damped exponential approach (smooth & interruptible on rapid line changes)
+            containerEl.scrollTop = current + diff * (1 - Math.exp(-8.5 * dt));
+            rafId = requestAnimationFrame(step);
+        };
+
+        rafId = requestAnimationFrame(step);
+        return () => cancelAnimationFrame(rafId);
+    }, [activeIndex, isUserScrolling, reducedMotion]);
 
     return (
-        <div className="absolute inset-0 z-40 flex bg-neutral-950/90 backdrop-blur-3xl  gap-12">
+        <div className="absolute inset-0 z-40 flex bg-neutral-950/90 backdrop-blur-3xl gap-12">
             <div className="absolute inset-0 overflow-hidden pointer-events-none">
                 {currentTrack?.motion_cover_url ? (
                     <video
                         src={currentTrack.motion_cover_url}
-                        autoPlay loop muted playsInline
-                        className="w-full h-full object-cover scale-150 blur-[500px] saturate-150 brightness-60"
+                        autoPlay
+                        loop
+                        muted
+                        playsInline
+                        className="w-full h-full object-cover scale-150 blur-[100px] saturate-150 brightness-60"
                     />
                 ) : (
                     <img
-                        src={currentTrack?.coverUrl || ''}
+                        src={currentTrack?.coverUrl || ""}
+                        alt=""
                         className="w-full h-full object-cover scale-150 blur-[100px] saturate-150 brightness-60"
                     />
                 )}
             </div>
 
-            {(lyrics.length !== 0) && <div className="flex-1 overflow-y-auto flex flex-col px-12 py-48 relative z-10"
-               style={{
-                   maskImage: "linear-gradient(to bottom, transparent 0%, black 25%, black 75%, transparent 100%)",
-                   WebkitMaskImage: "linear-gradient(to bottom, transparent 0%, black 25, black 75%, transparent 100%)",
-               }}
-                                           onWheel={() => setIsUserScrolling(true)}
-                                           onTouchMove={() => setIsUserScrolling(true)}
-                                           ref={scrollContainerRef}
-            >
-            {loading ? (
-                <div className="text-neutral-500">Loading...</div>
-            ) : (lyrics.map((line, i) => {
-                    const isActive = i === activeIndex;
-                    const isInstrumental = line.text === "···" || line.text.trim() === "" ||  line.text === "♪";
+            {lyrics.length !== 0 && (
+                <div
+                    className="flex-1 overflow-y-auto flex flex-col px-12 py-48 relative z-10 [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]"
+                    style={{
+                        maskImage:
+                            "linear-gradient(to bottom, transparent 0%, black 18%, black 80%, transparent 100%)",
+                        WebkitMaskImage:
+                            "linear-gradient(to bottom, transparent 0%, black 18%, black 80%, transparent 100%)",
+                    }}
+                    onWheel={handleUserScroll}
+                    onTouchMove={handleUserScroll}
+                    ref={scrollContainerRef}
+                >
+                    {loading ? (
+                        <div className="text-neutral-500">Loading...</div>
+                    ) : (
+                        lyrics.map((line, i) => {
+                            const isActive = i === activeIndex;
+                            const isPast = activeIndex !== -1 && i < activeIndex;
+                            const isInstrumental =
+                                line.text === "···" || line.text.trim() === "" || line.text === "♪";
 
-                    const distance = Math.abs(i - activeIndex);
+                            const distance = activeIndex === -1 ? 0 : Math.abs(i - activeIndex);
 
-                    if (isInstrumental) {
-                        const nextTime = lyrics[i + 1]?.time ?? currentTime + 5;
-                        return (
-                            <div
-                                key={line.time}
-                                className={`grid transition-all duration-700 ease-in-out ${
-                                    isActive
-                                        ? "grid-rows-[1fr] opacity-100 py-4"
-                                        : "grid-rows-[0fr] opacity-0 py-0 pointer-events-none"
-                                }`}
-                            >
-                                <div className={`min-h-0`}>
+                            if (isInstrumental) {
+                                const nextTime = lyrics[i + 1]?.time ?? currentTime + 5;
+                                return (
                                     <div
-                                        className={`transition-all duration-400  origin-center ${
-                                            isActive ? "scale-100 opacity-100" : "scale-50 opacity-0"
+                                        key={`${line.time}-${i}`}
+                                        className={`grid transition-[grid-template-rows,opacity,padding] duration-500 ease-[cubic-bezier(0.23,1,0.32,1)] ${
+                                            isActive
+                                                ? "grid-rows-[1fr] opacity-100 py-4"
+                                                : "grid-rows-[0fr] opacity-0 py-0 pointer-events-none"
                                         }`}
                                     >
-                                    <InstrumentalDots
-                                        startTime={line.time}
-                                        endTime={nextTime}
-                                        currentTime={currentTime}
-                                    />
-                                    </div></div>
-                            </div>
-                        );
-                    }
-                    return (
-                    <div
-                        key={line.time}
-                        ref={i === activeIndex ? activeLineRef : null}
-                        onClick={() => seek(line.time)}
-                        className={`text-3xl md:text-4xl py-4 ${
-                            i === activeIndex
-                                ? "font-black text-white scale-105 origin-left transition-all duration-300"
-                                : "font-bold text-white/30 hover:text-white/60 blur-[0.4px] transition-all duration-300 cursor-pointer"
-                        }`}
-                         style={{
-                             filter: `blur(${isUserScrolling ? 0 : Math.min(distance * 0.75, 10)}px)`,
-                         }}
-                    >
-                        {line.text}
-                    </div>
-                );
-                })
+                                        <div className="min-h-0 overflow-hidden">
+                                            <div
+                                                className={`transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.23,1,0.32,1)] origin-center ${
+                                                    isActive ? "scale-100 opacity-100" : "scale-95 opacity-0"
+                                                }`}
+                                            >
+                                                <InstrumentalDots
+                                                    startTime={line.time}
+                                                    endTime={nextTime}
+                                                    currentTime={currentTime}
+                                                />
+                                            </div>
+                                        </div>
+                                    </div>
+                                );
+                            }
+
+                            const inactiveOpacity = isUserScrolling
+                                ? 0.55
+                                : Math.max(0.2, 0.45 - distance * 0.06);
+
+                            const isSecondSinger = line.singer === 2;
+
+                            return (
+                                <div
+                                    key={`${line.time}-${i}`}
+                                    ref={isActive ? activeLineRef : null}
+                                    onClick={() => seek(line.time)}
+                                    style={{
+                                        opacity: isActive ? 1 : inactiveOpacity,
+                                    }}
+                                    className={`max-w-[88%] text-3xl md:text-4xl tracking-[-0.02em] leading-[1.22] py-4 cursor-pointer transition-opacity duration-300 ease-[cubic-bezier(0.23,1,0.32,1)] ${
+                                        isSecondSinger
+                                            ? "self-end text-right"
+                                            : "self-start text-left"
+                                    } ${
+                                        isActive
+                                            ? "font-black text-white"
+                                            : "font-bold text-white [@media(hover:hover)]:hover:!opacity-80"
+                                    }`}
+                                >
+                                    {line.words && line.words.length > 0 ? (
+                                        <WordByWordLine
+                                            words={line.words}
+                                            isActive={isActive}
+                                            isPast={isPast}
+                                            isPlaying={isPlaying}
+                                            currentTime={currentTime}
+                                            reducedMotion={reducedMotion}
+                                            alignRight={isSecondSinger}
+                                        />
+                                    ) : (
+                                        <span>{line.text}</span>
+                                    )}
+                                </div>
+                            );
+                        })
+                    )}
+                </div>
             )}
-        </div>}
 
             <div className="flex-1 aspect-square rounded-3xl overflow-hidden relative shrink-0 z-10 hidden lg:block">
                 {currentTrack?.coverUrl && (
-                    <img src={currentTrack.coverUrl} className="aspect-square w-full p-30 object-cover" />
+                    <img src={currentTrack.coverUrl} alt="" className="aspect-square w-full p-30 object-cover" />
                 )}
                 {currentTrack?.motion_cover_url && (
                     <video

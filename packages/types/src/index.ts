@@ -16,6 +16,19 @@ export interface ColorPalette {
     lightMuted?: string;
 }
 
+export interface LyricWord {
+    start: number;
+    end: number;
+    text: string;
+}
+
+export interface LyricLine {
+    time: number;
+    text: string;
+    singer?: 1 | 2;
+    words?: LyricWord[];
+}
+
 export interface Track {
     id: string;
     title: string;
