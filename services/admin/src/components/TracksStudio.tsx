@@ -1,31 +1,58 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { Track } from "@matify/types";
-import { Film, ImagePlus, Save, Search, Trash2 } from "lucide-react";
+import { Check, Film, ImagePlus, Search, Trash2 } from "lucide-react";
 import { deleteTrack, updateLyrics, updateTrack, uploadMotionCover, uploadTrackCover } from "../api/admin.ts";
+import { ConfirmDialog } from "./ConfirmDialog.tsx";
 
 interface TracksStudioProps {
     tracks: Track[];
     onRefresh: () => void;
 }
 
+function formatDuration(ms?: number | null): string {
+    if (!ms) return "—";
+    const totalSec = Math.floor(ms / 1000);
+    const min = Math.floor(totalSec / 60);
+    const sec = totalSec % 60;
+    return `${min}:${sec.toString().padStart(2, "0")}`;
+}
+
 export function TracksStudio({ tracks, onRefresh }: TracksStudioProps) {
     const [query, setQuery] = useState("");
     const [selectedId, setSelectedId] = useState<string | null>(null);
-    const [form, setForm] = useState({ title: "", artist: "", album: "", trackNumber: "", syncedLyrics: "" });
+    const [form, setForm] = useState({
+        title: "",
+        artist: "",
+        album: "",
+        trackNumber: "",
+        syncedLyrics: "",
+    });
     const [saving, setSaving] = useState(false);
+    const [uploadingAsset, setUploadingAsset] = useState<"cover" | "motion" | null>(null);
+    const [statusMsg, setStatusMsg] = useState<string | null>(null);
+    const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
 
     const coverInputRef = useRef<HTMLInputElement>(null);
     const motionInputRef = useRef<HTMLInputElement>(null);
 
-    const filtered = tracks.filter((t) => {
+    const formId = useId();
+    const searchId = useId();
+    const titleId = useId();
+    const artistId = useId();
+    const albumId = useId();
+    const trackNoId = useId();
+    const lyricsId = useId();
+
+    const filtered = useMemo(() => {
         const q = query.trim().toLowerCase();
-        if (!q) return true;
-        return (
-            t.title.toLowerCase().includes(q) ||
-            (t.artist ?? "").toLowerCase().includes(q) ||
-            (t.album ?? "").toLowerCase().includes(q)
+        if (!q) return tracks;
+        return tracks.filter(
+            (t) =>
+                t.title.toLowerCase().includes(q) ||
+                (t.artist ?? "").toLowerCase().includes(q) ||
+                (t.album ?? "").toLowerCase().includes(q)
         );
-    });
+    }, [tracks, query]);
 
     const selected = tracks.find((t) => t.id === selectedId) ?? filtered[0] ?? null;
 
@@ -38,7 +65,34 @@ export function TracksStudio({ tracks, onRefresh }: TracksStudioProps) {
             trackNumber: selected.trackNumber != null ? String(selected.trackNumber) : "",
             syncedLyrics: selected.syncedLyrics ?? "",
         });
-    }, [selected?.id, selected?.title, selected?.artist, selected?.album, selected?.trackNumber, selected?.syncedLyrics]);
+        setStatusMsg(null);
+    }, [
+        selected?.id,
+        selected?.title,
+        selected?.artist,
+        selected?.album,
+        selected?.trackNumber,
+        selected?.syncedLyrics,
+    ]);
+
+    const isDirty = useMemo(() => {
+        if (!selected) return false;
+        const origNo = selected.trackNumber != null ? String(selected.trackNumber) : "";
+        return (
+            form.title !== selected.title ||
+            form.artist !== (selected.artist ?? "") ||
+            form.album !== (selected.album ?? "") ||
+            form.trackNumber !== origNo ||
+            form.syncedLyrics !== (selected.syncedLyrics ?? "")
+        );
+    }, [form, selected]);
+
+    const showFeedback = (msg: string) => {
+        setStatusMsg(msg);
+        window.setTimeout(() => {
+            setStatusMsg((cur) => (cur === msg ? null : cur));
+        }, 2500);
+    };
 
     const handleSave = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -55,6 +109,7 @@ export function TracksStudio({ tracks, onRefresh }: TracksStudioProps) {
                 await updateLyrics(selected.id, form.syncedLyrics);
             }
             onRefresh();
+            showFeedback("Changes saved");
         } finally {
             setSaving(false);
         }
@@ -62,39 +117,65 @@ export function TracksStudio({ tracks, onRefresh }: TracksStudioProps) {
 
     const handleCoverChange = async (file?: File) => {
         if (!file || !selected) return;
-        await uploadTrackCover(selected.id, file);
-        onRefresh();
+        setUploadingAsset("cover");
+        try {
+            await uploadTrackCover(selected.id, file);
+            onRefresh();
+            showFeedback("Cover updated");
+        } finally {
+            setUploadingAsset(null);
+            if (coverInputRef.current) coverInputRef.current.value = "";
+        }
     };
 
     const handleMotionChange = async (file?: File) => {
         if (!file || !selected) return;
-        await uploadMotionCover(selected.id, file);
-        setTimeout(onRefresh, 2000);
+        setUploadingAsset("motion");
+        try {
+            await uploadMotionCover(selected.id, file);
+            showFeedback("Motion queued");
+            window.setTimeout(onRefresh, 2000);
+        } finally {
+            setUploadingAsset(null);
+            if (motionInputRef.current) motionInputRef.current.value = "";
+        }
     };
 
-    const handleDelete = async () => {
-        if (!selected || !window.confirm(`Delete "${selected.title}"?`)) return;
+    const executeDelete = async () => {
+        if (!selected) return;
         await deleteTrack(selected.id);
         setSelectedId(null);
         onRefresh();
     };
 
     return (
-        <div className="grid grid-cols-[360px_1fr] gap-6 h-[calc(100vh-140px)] min-h-[540px]">
-            <div className="flex flex-col rounded-2xl border border-white/10 bg-neutral-900/50 overflow-hidden">
-                <div className="p-3 border-b border-white/10">
-                    <div className="relative">
-                        <Search className="w-4 h-4 text-neutral-500 absolute left-3 top-1/2 -translate-y-1/2" />
+        <div className="grid grid-cols-[360px_1fr] h-full overflow-hidden">
+            <div className="flex flex-col h-full border-r border-zinc-800/80 bg-[#09090b] overflow-hidden">
+                <search className="h-12 shrink-0 px-3 border-b border-zinc-800/80 flex items-center justify-between gap-2">
+                    <div className="relative flex-1 flex items-center">
+                        <label htmlFor={searchId} className="visually-hidden">
+                            Filter tracks
+                        </label>
+                        <Search className="h-3.5 w-3.5 text-zinc-500 absolute left-2.5 pointer-events-none" />
                         <input
-                            type="text"
+                            id={searchId}
+                            name="q"
+                            type="search"
+                            autoCorrect="off"
+                            autoCapitalize="none"
+                            spellCheck={false}
                             value={query}
                             onChange={(e) => setQuery(e.target.value)}
-                            placeholder="Search tracks..."
-                            className="w-full pl-9 pr-3 py-2 rounded-xl bg-neutral-950 border border-white/10 text-sm text-white placeholder:text-neutral-500 focus:outline-none focus:border-emerald-400"
+                            placeholder="Filter tracks..."
+                            className="h-8 w-full rounded-md border border-zinc-800 bg-[#0c0c0e] pl-8 pr-2.5 text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-zinc-600"
                         />
                     </div>
-                </div>
-                <div className="flex-1 overflow-y-auto divide-y divide-white/5">
+                    <span className="shrink-0 font-mono text-[11px] tabular-nums text-zinc-500">
+                        {filtered.length}/{tracks.length}
+                    </span>
+                </search>
+
+                <div className="studio-scroll flex-1 overflow-y-auto divide-y divide-zinc-800/50">
                     {filtered.map((track) => {
                         const isSelected = selected?.id === track.id;
                         return (
@@ -102,159 +183,310 @@ export function TracksStudio({ tracks, onRefresh }: TracksStudioProps) {
                                 key={track.id}
                                 type="button"
                                 onClick={() => setSelectedId(track.id)}
-                                className={`w-full flex items-center gap-3 px-3.5 py-2.5 text-left transition-colors cursor-pointer ${
-                                    isSelected ? "bg-emerald-500/15" : "hover:bg-white/5"
+                                className={`w-full flex items-center gap-3 px-3 py-2 text-left transition-colors cursor-pointer ${
+                                    isSelected
+                                        ? "bg-zinc-800/75 text-zinc-100"
+                                        : "hover:bg-zinc-900/70 text-zinc-300"
                                 }`}
                             >
                                 {track.coverUrl ? (
                                     <img
                                         src={track.coverUrl}
-                                        alt={track.title}
-                                        className="w-10 h-10 shrink-0 rounded object-cover bg-neutral-800"
+                                        alt=""
+                                        className="h-8 w-8 shrink-0 rounded object-cover bg-zinc-900 border border-zinc-800"
                                     />
                                 ) : (
-                                    <div className="w-10 h-10 shrink-0 rounded bg-neutral-800" />
+                                    <div className="h-8 w-8 shrink-0 rounded bg-zinc-900 border border-zinc-800" />
                                 )}
                                 <div className="min-w-0 flex-1">
-                                    <p className={`text-sm font-medium truncate ${isSelected ? "text-emerald-300" : "text-white"}`}>
-                                        {track.title}
-                                    </p>
-                                    <p className="text-xs text-neutral-400 truncate">
-                                        {track.artist ?? "Unknown"}
-                                    </p>
+                                    <div className="flex items-center justify-between gap-2">
+                                        <p className="truncate text-xs font-medium text-zinc-100">
+                                            {track.title}
+                                        </p>
+                                        <span className="shrink-0 font-mono text-[10px] tabular-nums text-zinc-500">
+                                            {formatDuration(track.durationMs)}
+                                        </span>
+                                    </div>
+                                    <div className="mt-0.5 flex items-center justify-between gap-2">
+                                        <p className="truncate text-[11px] text-zinc-500">
+                                            {track.artist ?? "Unknown Artist"}
+                                        </p>
+                                        <div className="flex items-center gap-1 shrink-0">
+                                            {track.syncedLyrics && (
+                                                <span className="rounded bg-zinc-800 px-1 py-px font-mono text-[9px] text-zinc-400">
+                                                    LRC
+                                                </span>
+                                            )}
+                                            {track.motion_cover_url && (
+                                                <span className="rounded bg-zinc-800 px-1 py-px font-mono text-[9px] text-zinc-400">
+                                                    MP4
+                                                </span>
+                                            )}
+                                        </div>
+                                    </div>
                                 </div>
                             </button>
                         );
                     })}
+                    {filtered.length === 0 && (
+                        <div className="p-6 text-center text-xs text-zinc-500">
+                            No matching tracks
+                        </div>
+                    )}
                 </div>
             </div>
 
             {selected ? (
-                <form
-                    onSubmit={handleSave}
-                    className="flex flex-col gap-6 rounded-2xl border border-white/10 bg-neutral-900/50 p-6 overflow-y-auto"
-                >
-                    <div className="flex items-start justify-between gap-6">
-                        <div className="flex items-center gap-5">
-                            <div className="relative w-32 h-32 shrink-0 rounded-xl overflow-hidden bg-neutral-800 border border-white/10">
-                                {selected.coverUrl && (
-                                    <img src={selected.coverUrl} alt={selected.title} className="w-full h-full object-cover" />
-                                )}
-                            </div>
-                            <div className="flex flex-col gap-2.5">
-                                <h2 className="text-xl font-bold text-white">{selected.title}</h2>
-                                <div className="flex flex-wrap gap-2">
-                                    <button
-                                        type="button"
-                                        onClick={() => coverInputRef.current?.click()}
-                                        className="flex items-center gap-2 px-3.5 py-1.5 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-xs font-medium text-white cursor-pointer"
-                                    >
-                                        <ImagePlus className="w-3.5 h-3.5" />
-                                        Change Cover
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => motionInputRef.current?.click()}
-                                        className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer ${
-                                            selected.motion_cover_url
-                                                ? "bg-emerald-500/20 text-emerald-300 border border-emerald-400/30"
-                                                : "bg-neutral-800 hover:bg-neutral-700 text-white"
-                                        }`}
-                                    >
-                                        <Film className="w-3.5 h-3.5" />
-                                        {selected.motion_cover_url ? "Replace Motion" : "Add Motion"}
-                                    </button>
-                                </div>
-                                <input
-                                    ref={coverInputRef}
-                                    type="file"
-                                    accept="image/*"
-                                    onChange={(e) => handleCoverChange(e.target.files?.[0])}
-                                    className="hidden"
-                                />
-                                <input
-                                    ref={motionInputRef}
-                                    type="file"
-                                    accept="video/mp4,video/webm"
-                                    onChange={(e) => handleMotionChange(e.target.files?.[0])}
-                                    className="hidden"
-                                />
-                            </div>
+                <div className="flex flex-col h-full overflow-hidden bg-[#09090b]">
+                    <header className="h-12 shrink-0 px-6 border-b border-zinc-800/80 flex items-center justify-between gap-4 bg-[#09090b]">
+                        <div className="flex items-center gap-2 min-w-0">
+                            <span className="text-xs text-zinc-500">Tracks</span>
+                            <span className="text-xs text-zinc-700">/</span>
+                            <h1 className="truncate text-xs font-semibold text-zinc-100">
+                                {selected.title}
+                            </h1>
+                            {isDirty && (
+                                <span className="ml-1 rounded border border-amber-800/60 bg-amber-950/40 px-1.5 py-0.5 font-mono text-[10px] text-amber-300">
+                                    Unsaved
+                                </span>
+                            )}
+                            <span
+                                role="status"
+                                aria-live="polite"
+                                className={`ml-1 inline-flex items-center gap-1 text-xs text-zinc-400 transition-opacity ${
+                                    statusMsg ? "opacity-100" : "opacity-0"
+                                }`}
+                            >
+                                <Check className="h-3 w-3 text-zinc-300" />
+                                {statusMsg ?? ""}
+                            </span>
                         </div>
 
-                        <button
-                            type="button"
-                            onClick={handleDelete}
-                            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-500/10 hover:bg-red-500/20 text-red-400 text-xs font-medium cursor-pointer"
-                        >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            Delete
-                        </button>
-                    </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                            <button
+                                type="button"
+                                onClick={() => setConfirmDeleteOpen(true)}
+                                className="inline-flex items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs font-medium text-red-400 hover:border-red-900/60 hover:bg-red-950/30 transition-colors cursor-pointer"
+                            >
+                                <Trash2 className="h-3.5 w-3.5" />
+                                Delete
+                            </button>
+                            <button
+                                type="submit"
+                                form={formId}
+                                disabled={saving}
+                                className="inline-flex items-center gap-1.5 rounded-md bg-zinc-100 px-3 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-white disabled:opacity-50 transition-colors cursor-pointer"
+                            >
+                                {saving ? "Saving..." : "Save changes"}
+                            </button>
+                        </div>
+                    </header>
 
-                    <div className="grid grid-cols-2 gap-4">
-                        <label className="flex flex-col gap-1.5 text-xs">
-                            <span className="text-neutral-400 font-medium">Title</span>
-                            <input
-                                type="text"
-                                value={form.title}
-                                onChange={(e) => setForm({ ...form, title: e.target.value })}
-                                className="px-3 py-2 rounded-lg bg-neutral-950 border border-white/10 text-sm text-white focus:outline-none focus:border-emerald-400"
-                            />
-                        </label>
-                        <label className="flex flex-col gap-1.5 text-xs">
-                            <span className="text-neutral-400 font-medium">Artist</span>
-                            <input
-                                type="text"
-                                value={form.artist}
-                                onChange={(e) => setForm({ ...form, artist: e.target.value })}
-                                className="px-3 py-2 rounded-lg bg-neutral-950 border border-white/10 text-sm text-white focus:outline-none focus:border-emerald-400"
-                            />
-                        </label>
-                        <label className="flex flex-col gap-1.5 text-xs">
-                            <span className="text-neutral-400 font-medium">Album</span>
-                            <input
-                                type="text"
-                                value={form.album}
-                                onChange={(e) => setForm({ ...form, album: e.target.value })}
-                                className="px-3 py-2 rounded-lg bg-neutral-950 border border-white/10 text-sm text-white focus:outline-none focus:border-emerald-400"
-                            />
-                        </label>
-                        <label className="flex flex-col gap-1.5 text-xs">
-                            <span className="text-neutral-400 font-medium">Track Number</span>
-                            <input
-                                type="number"
-                                value={form.trackNumber}
-                                onChange={(e) => setForm({ ...form, trackNumber: e.target.value })}
-                                className="px-3 py-2 rounded-lg bg-neutral-950 border border-white/10 text-sm text-white focus:outline-none focus:border-emerald-400"
-                            />
-                        </label>
-                    </div>
+                    <form
+                        id={formId}
+                        onSubmit={handleSave}
+                        className="studio-scroll flex-1 overflow-y-auto p-6"
+                    >
+                        <div className="max-w-3xl space-y-6">
+                            <section className="flex items-start gap-5 pb-6 border-b border-zinc-800/80">
+                                <div className="relative h-24 w-24 shrink-0 rounded-md overflow-hidden bg-zinc-900 border border-zinc-800">
+                                    {selected.coverUrl && (
+                                        <img
+                                            src={selected.coverUrl}
+                                            alt={selected.title}
+                                            className="h-full w-full object-cover"
+                                        />
+                                    )}
+                                    {selected.motion_cover_url && (
+                                        <video
+                                            src={selected.motion_cover_url}
+                                            autoPlay
+                                            loop
+                                            muted
+                                            playsInline
+                                            className="absolute inset-0 h-full w-full object-cover"
+                                        />
+                                    )}
+                                </div>
 
-                    <label className="flex flex-col gap-1.5 text-xs flex-1">
-                        <span className="text-neutral-400 font-medium">Synced Lyrics (LRC)</span>
-                        <textarea
-                            value={form.syncedLyrics}
-                            onChange={(e) => setForm({ ...form, syncedLyrics: e.target.value })}
-                            placeholder="[00:12.34] Line..."
-                            className="flex-1 min-h-[160px] p-3 rounded-xl bg-neutral-950 border border-white/10 text-xs font-mono text-neutral-200 focus:outline-none focus:border-emerald-400 resize-none"
-                        />
-                    </label>
+                                <div className="flex-1 min-w-0 space-y-3">
+                                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 rounded-md border border-zinc-800/80 bg-[#0c0c0e] px-3 py-2">
+                                        <div>
+                                            <div className="text-[10px] uppercase tracking-wider text-zinc-500">
+                                                Track ID
+                                            </div>
+                                            <div
+                                                title={selected.id}
+                                                className="mt-0.5 truncate font-mono text-xs text-zinc-300"
+                                            >
+                                                {selected.id.slice(0, 8)}
+                                            </div>
+                                        </div>
+                                        <div>
+                                            <div className="text-[10px] uppercase tracking-wider text-zinc-500">
+                                                Duration
+                                            </div>
+                                            <div className="mt-0.5 font-mono text-xs tabular-nums text-zinc-300">
+                                                {formatDuration(selected.durationMs)}
+                                            </div>
+                                        </div>
+                                        <div>
+                                            <div className="text-[10px] uppercase tracking-wider text-zinc-500">
+                                                Plays
+                                            </div>
+                                            <div className="mt-0.5 font-mono text-xs tabular-nums text-zinc-300">
+                                                {selected.playCount ?? 0}
+                                            </div>
+                                        </div>
+                                        <div>
+                                            <div className="text-[10px] uppercase tracking-wider text-zinc-500">
+                                                Motion Art
+                                            </div>
+                                            <div className="mt-0.5 font-mono text-xs text-zinc-300">
+                                                {selected.motion_cover_url ? "Attached" : "None"}
+                                            </div>
+                                        </div>
+                                    </div>
 
-                    <div className="flex justify-end">
-                        <button
-                            type="submit"
-                            disabled={saving}
-                            className="flex items-center gap-2 px-5 py-2 rounded-full bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-black text-sm font-semibold cursor-pointer"
-                        >
-                            <Save className="w-4 h-4" />
-                            {saving ? "Saving..." : "Save Changes"}
-                        </button>
-                    </div>
-                </form>
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        <button
+                                            type="button"
+                                            disabled={uploadingAsset !== null}
+                                            onClick={() => coverInputRef.current?.click()}
+                                            className="inline-flex items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800 disabled:opacity-50 transition-colors cursor-pointer"
+                                        >
+                                            <ImagePlus className="h-3.5 w-3.5 text-zinc-400" />
+                                            {uploadingAsset === "cover" ? "Uploading..." : "Replace cover"}
+                                        </button>
+                                        <button
+                                            type="button"
+                                            disabled={uploadingAsset !== null}
+                                            onClick={() => motionInputRef.current?.click()}
+                                            className="inline-flex items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800 disabled:opacity-50 transition-colors cursor-pointer"
+                                        >
+                                            <Film className="h-3.5 w-3.5 text-zinc-400" />
+                                            {uploadingAsset === "motion"
+                                                ? "Uploading..."
+                                                : selected.motion_cover_url
+                                                  ? "Replace motion MP4"
+                                                  : "Attach motion MP4"}
+                                        </button>
+
+                                        <input
+                                            ref={coverInputRef}
+                                            type="file"
+                                            accept="image/*"
+                                            tabIndex={-1}
+                                            onChange={(e) => handleCoverChange(e.target.files?.[0])}
+                                            className="visually-hidden"
+                                        />
+                                        <input
+                                            ref={motionInputRef}
+                                            type="file"
+                                            accept="video/mp4,video/webm"
+                                            tabIndex={-1}
+                                            onChange={(e) => handleMotionChange(e.target.files?.[0])}
+                                            className="visually-hidden"
+                                        />
+                                    </div>
+                                </div>
+                            </section>
+
+                            <section className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                <div className="flex flex-col gap-1.5">
+                                    <label htmlFor={titleId} className="text-xs font-medium text-zinc-300">
+                                        Title
+                                    </label>
+                                    <input
+                                        id={titleId}
+                                        name="title"
+                                        type="text"
+                                        required
+                                        value={form.title}
+                                        onChange={(e) => setForm({ ...form, title: e.target.value })}
+                                        className="h-9 rounded-md border border-zinc-800 bg-[#0c0c0e] px-3 text-xs text-zinc-100 focus:border-zinc-500"
+                                    />
+                                </div>
+
+                                <div className="flex flex-col gap-1.5">
+                                    <label htmlFor={artistId} className="text-xs font-medium text-zinc-300">
+                                        Artists <span className="font-normal text-zinc-500">(comma-separated)</span>
+                                    </label>
+                                    <input
+                                        id={artistId}
+                                        name="artist"
+                                        type="text"
+                                        value={form.artist}
+                                        onChange={(e) => setForm({ ...form, artist: e.target.value })}
+                                        className="h-9 rounded-md border border-zinc-800 bg-[#0c0c0e] px-3 text-xs text-zinc-100 focus:border-zinc-500"
+                                    />
+                                </div>
+
+                                <div className="flex flex-col gap-1.5">
+                                    <label htmlFor={albumId} className="text-xs font-medium text-zinc-300">
+                                        Album
+                                    </label>
+                                    <input
+                                        id={albumId}
+                                        name="album"
+                                        type="text"
+                                        value={form.album}
+                                        onChange={(e) => setForm({ ...form, album: e.target.value })}
+                                        className="h-9 rounded-md border border-zinc-800 bg-[#0c0c0e] px-3 text-xs text-zinc-100 focus:border-zinc-500"
+                                    />
+                                </div>
+
+                                <div className="flex flex-col gap-1.5">
+                                    <label htmlFor={trackNoId} className="text-xs font-medium text-zinc-300">
+                                        Track number
+                                    </label>
+                                    <input
+                                        id={trackNoId}
+                                        name="trackNumber"
+                                        type="text"
+                                        inputMode="numeric"
+                                        pattern="[0-9]*"
+                                        value={form.trackNumber}
+                                        onChange={(e) => setForm({ ...form, trackNumber: e.target.value })}
+                                        className="h-9 rounded-md border border-zinc-800 bg-[#0c0c0e] px-3 font-mono text-xs tabular-nums text-zinc-100 focus:border-zinc-500"
+                                    />
+                                </div>
+                            </section>
+
+                            <section className="flex flex-col gap-1.5">
+                                <div className="flex items-baseline justify-between">
+                                    <label htmlFor={lyricsId} className="text-xs font-medium text-zinc-300">
+                                        Synced lyrics (LRC)
+                                    </label>
+                                    <span className="font-mono text-[10px] text-zinc-500">
+                                        [mm:ss.xx] timestamp format
+                                    </span>
+                                </div>
+                                <textarea
+                                    id={lyricsId}
+                                    name="syncedLyrics"
+                                    rows={12}
+                                    value={form.syncedLyrics}
+                                    onChange={(e) => setForm({ ...form, syncedLyrics: e.target.value })}
+                                    placeholder="[00:12.34] First lyric line..."
+                                    className="min-h-[200px] resize-y rounded-md border border-zinc-800 bg-[#0c0c0e] p-3 font-mono text-xs leading-relaxed text-zinc-200 placeholder:text-zinc-600 focus:border-zinc-500"
+                                />
+                            </section>
+                        </div>
+                    </form>
+
+                    <ConfirmDialog
+                        open={confirmDeleteOpen}
+                        title="Delete track permanently?"
+                        description={`This will remove "${selected.title}" and its streamed assets from the catalog. This action cannot be undone.`}
+                        confirmLabel="Delete track"
+                        onConfirm={executeDelete}
+                        onClose={() => setConfirmDeleteOpen(false)}
+                    />
+                </div>
             ) : (
-                <div className="flex items-center justify-center rounded-2xl border border-white/10 bg-neutral-900/50 text-sm text-neutral-500">
-                    Select a track to edit
+                <div className="flex items-center justify-center h-full text-xs text-zinc-500">
+                    Select a track from the catalog
                 </div>
             )}
         </div>

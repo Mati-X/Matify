@@ -1,16 +1,23 @@
-import React, { useRef, useState } from "react";
-import { CheckCircle2, Loader2, UploadCloud, XCircle } from "lucide-react";
+import React, { useId, useRef, useState } from "react";
+import { CheckCircle2, Loader2, Upload, XCircle } from "lucide-react";
 import { uploadTrack } from "../api/admin.ts";
 
 interface UploadItem {
     id: string;
     name: string;
+    sizeBytes: number;
     progress: number;
     status: "uploading" | "queued" | "error";
 }
 
+function formatBytes(bytes: number): string {
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 export function TrackUploadPanel({ onUploaded }: { onUploaded: () => void }) {
     const inputRef = useRef<HTMLInputElement>(null);
+    const inputId = useId();
     const [dragging, setDragging] = useState(false);
     const [items, setItems] = useState<UploadItem[]>([]);
 
@@ -20,7 +27,10 @@ export function TrackUploadPanel({ onUploaded }: { onUploaded: () => void }) {
 
         for (const file of files) {
             const id = `${file.name}-${Date.now()}-${Math.random()}`;
-            setItems((prev) => [{ id, name: file.name, progress: 0, status: "uploading" }, ...prev]);
+            setItems((prev) => [
+                { id, name: file.name, sizeBytes: file.size, progress: 0, status: "uploading" },
+                ...prev,
+            ]);
 
             try {
                 await uploadTrack(file, (percent) => {
@@ -33,7 +43,7 @@ export function TrackUploadPanel({ onUploaded }: { onUploaded: () => void }) {
                         item.id === id ? { ...item, progress: 100, status: "queued" } : item
                     )
                 );
-                setTimeout(onUploaded, 2500);
+                window.setTimeout(onUploaded, 2500);
             } catch {
                 setItems((prev) =>
                     prev.map((item) => (item.id === id ? { ...item, status: "error" } : item))
@@ -49,80 +59,133 @@ export function TrackUploadPanel({ onUploaded }: { onUploaded: () => void }) {
     };
 
     return (
-        <section className="flex flex-col gap-4">
-            <div
-                onDragOver={(e) => {
-                    e.preventDefault();
-                    setDragging(true);
-                }}
-                onDragLeave={() => setDragging(false)}
-                onDrop={handleDrop}
-                onClick={() => inputRef.current?.click()}
-                className={`flex flex-col items-center justify-center gap-3 p-8 rounded-2xl border-2 border-dashed transition-colors cursor-pointer ${
-                    dragging
-                        ? "border-emerald-400 bg-emerald-500/10"
-                        : "border-white/15 bg-neutral-900/60 hover:border-white/30"
-                }`}
-            >
-                <UploadCloud className="w-10 h-10 text-emerald-400" />
-                <div className="text-center">
-                    <p className="text-sm font-semibold text-white">
-                        Drop audio files here or click to browse
-                    </p>
-                    <p className="text-xs text-neutral-400 mt-1">
-                        MP3 / FLAC / WAV — automatically transcoded to HLS by worker
-                    </p>
+        <div className="flex flex-col h-full overflow-hidden bg-[#09090b]">
+            <header className="h-12 shrink-0 px-6 border-b border-zinc-800/80 flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                    <span className="text-xs text-zinc-500">Ingestion</span>
+                    <span className="text-xs text-zinc-700">/</span>
+                    <h1 className="text-xs font-semibold text-zinc-100">Upload Audio</h1>
                 </div>
-                <input
-                    ref={inputRef}
-                    type="file"
-                    accept="audio/*"
-                    multiple
-                    onChange={(e) => handleFiles(e.target.files)}
-                    className="hidden"
-                />
-            </div>
+                {items.length > 0 && (
+                    <button
+                        type="button"
+                        onClick={() => setItems([])}
+                        className="text-xs text-zinc-500 hover:text-zinc-300 cursor-pointer"
+                    >
+                        Clear log
+                    </button>
+                )}
+            </header>
 
-            {items.length > 0 && (
-                <div className="flex flex-col gap-2">
-                    {items.slice(0, 6).map((item) => (
-                        <div
-                            key={item.id}
-                            className="flex items-center justify-between gap-4 px-4 py-2.5 rounded-xl bg-neutral-900 border border-white/10 text-sm"
-                        >
-                            <span className="truncate text-neutral-200 flex-1">{item.name}</span>
-                            <div className="w-36 h-1.5 rounded-full bg-neutral-800 overflow-hidden">
-                                <div
-                                    style={{ width: `${item.progress}%` }}
-                                    className={`h-full transition-all ${
-                                        item.status === "error" ? "bg-red-500" : "bg-emerald-400"
-                                    }`}
-                                />
-                            </div>
-                            <span className="w-24 flex items-center justify-end gap-1.5 text-xs">
-                                {item.status === "uploading" && (
-                                    <>
-                                        <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-400" />
-                                        <span className="text-neutral-300">{item.progress}%</span>
-                                    </>
-                                )}
-                                {item.status === "queued" && (
-                                    <>
-                                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                                        <span className="text-emerald-400">Queued</span>
-                                    </>
-                                )}
-                                {item.status === "error" && (
-                                    <>
-                                        <XCircle className="w-3.5 h-3.5 text-red-400" />
-                                        <span className="text-red-400">Failed</span>
-                                    </>
-                                )}
-                            </span>
+            <div className="studio-scroll flex-1 overflow-y-auto p-6">
+                <div className="max-w-3xl space-y-6">
+                    <div
+                        onDragOver={(e) => {
+                            e.preventDefault();
+                            setDragging(true);
+                        }}
+                        onDragLeave={() => setDragging(false)}
+                        onDrop={handleDrop}
+                        className={`flex flex-col items-center justify-center gap-3 rounded-lg border border-dashed px-6 py-10 transition-colors ${
+                            dragging
+                                ? "border-zinc-400 bg-zinc-900/70"
+                                : "border-zinc-800 bg-[#0c0c0e] hover:border-zinc-700"
+                        }`}
+                    >
+                        <div className="rounded-md border border-zinc-800 bg-zinc-900 p-2.5 text-zinc-300">
+                            <Upload className="h-5 w-5" />
                         </div>
-                    ))}
+                        <div className="text-center space-y-1">
+                            <p className="text-xs font-medium text-zinc-200">
+                                Drop audio files here or select from disk
+                            </p>
+                            <p className="text-[11px] text-zinc-500">
+                                Supports MP3, FLAC, WAV · ID3v2.4 metadata, cover art &amp; LRCLIB lyrics extracted by worker
+                            </p>
+                        </div>
+                        <label
+                            htmlFor={inputId}
+                            className="mt-1 inline-flex items-center rounded-md bg-zinc-100 px-3 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-white cursor-pointer"
+                        >
+                            Choose audio files
+                        </label>
+                        <input
+                            ref={inputRef}
+                            id={inputId}
+                            type="file"
+                            accept="audio/*"
+                            multiple
+                            onChange={(e) => {
+                                handleFiles(e.target.files);
+                                e.target.value = "";
+                            }}
+                            className="visually-hidden"
+                        />
+                    </div>
+
+                    {items.length > 0 && (
+                        <section className="space-y-2">
+                            <h2 className="text-xs font-medium text-zinc-400">Ingestion queue</h2>
+                            <div className="rounded-md border border-zinc-800/80 bg-[#0c0c0e] overflow-hidden">
+                                <table className="w-full text-left border-collapse">
+                                    <thead>
+                                        <tr className="border-b border-zinc-800/80 text-[11px] font-medium text-zinc-500">
+                                            <th className="py-2 pl-3 pr-2">Filename</th>
+                                            <th className="w-20 py-2 px-2 font-mono">Size</th>
+                                            <th className="w-36 py-2 px-2">Progress</th>
+                                            <th className="w-28 py-2 pl-2 pr-3 text-right">State</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-zinc-800/50 text-xs">
+                                        {items.map((item) => (
+                                            <tr key={item.id}>
+                                                <td className="py-2 pl-3 pr-2 font-medium text-zinc-200 truncate max-w-[280px]">
+                                                    {item.name}
+                                                </td>
+                                                <td className="py-2 px-2 font-mono text-[11px] tabular-nums text-zinc-500">
+                                                    {formatBytes(item.sizeBytes)}
+                                                </td>
+                                                <td className="py-2 px-2">
+                                                    <div className="h-1.5 w-full rounded-sm bg-zinc-800 overflow-hidden">
+                                                        <div
+                                                            style={{ width: `${item.progress}%` }}
+                                                            className={`h-full transition-all ${
+                                                                item.status === "error"
+                                                                    ? "bg-red-500"
+                                                                    : "bg-zinc-200"
+                                                            }`}
+                                                        />
+                                                    </div>
+                                                </td>
+                                                <td className="py-2 pl-2 pr-3 text-right font-mono text-[11px]">
+                                                    {item.status === "uploading" && (
+                                                        <span className="inline-flex items-center gap-1 text-zinc-300">
+                                                            <Loader2 className="h-3 w-3 animate-spin" />
+                                                            {item.progress}%
+                                                        </span>
+                                                    )}
+                                                    {item.status === "queued" && (
+                                                        <span className="inline-flex items-center gap-1 text-zinc-300">
+                                                            <CheckCircle2 className="h-3 w-3 text-zinc-400" />
+                                                            Queued
+                                                        </span>
+                                                    )}
+                                                    {item.status === "error" && (
+                                                        <span className="inline-flex items-center gap-1 text-red-400">
+                                                            <XCircle className="h-3 w-3" />
+                                                            Failed
+                                                        </span>
+                                                    )}
+                                                </td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </section>
+                    )}
                 </div>
-            )}
-        </section>
+            </div>
+        </div>
     );
 }

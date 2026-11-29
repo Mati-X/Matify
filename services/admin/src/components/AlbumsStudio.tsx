@@ -1,6 +1,6 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { Track } from "@matify/types";
-import { Disc3, ImagePlus, Save, Search } from "lucide-react";
+import { Check, Disc3, ImagePlus, Search } from "lucide-react";
 import { bulkUpdateAlbum, uploadTrackCover } from "../api/admin.ts";
 
 interface AlbumsStudioProps {
@@ -8,12 +8,26 @@ interface AlbumsStudioProps {
     onRefresh: () => void;
 }
 
+function formatDuration(ms?: number | null): string {
+    if (!ms) return "—";
+    const totalSec = Math.floor(ms / 1000);
+    const min = Math.floor(totalSec / 60);
+    const sec = totalSec % 60;
+    return `${min}:${sec.toString().padStart(2, "0")}`;
+}
+
 export function AlbumsStudio({ tracks, onRefresh }: AlbumsStudioProps) {
     const [query, setQuery] = useState("");
     const [selectedAlbum, setSelectedAlbum] = useState<string | null>(null);
     const [albumNameInput, setAlbumNameInput] = useState("");
     const [saving, setSaving] = useState(false);
+    const [uploadingCover, setUploadingCover] = useState(false);
+    const [statusMsg, setStatusMsg] = useState<string | null>(null);
     const coverInputRef = useRef<HTMLInputElement>(null);
+
+    const searchId = useId();
+    const renameId = useId();
+    const formId = useId();
 
     const albums = useMemo(() => {
         const map = new Map<string, Track[]>();
@@ -23,32 +37,59 @@ export function AlbumsStudio({ tracks, onRefresh }: AlbumsStudioProps) {
             list.push(t);
             map.set(name, list);
         }
-        return Array.from(map.entries()).map(([name, items]) => ({
-            name,
-            tracks: items,
-            coverUrl: items.find((i) => i.coverUrl)?.coverUrl ?? null,
-            artist: items[0]?.artist ?? "Unknown",
-        }));
+        return Array.from(map.entries())
+            .sort(([a], [b]) => a.localeCompare(b))
+            .map(([name, items]) => {
+                const sortedTracks = [...items].sort(
+                    (a, b) => (a.trackNumber ?? 999) - (b.trackNumber ?? 999)
+                );
+                const primaryArtist =
+                    (sortedTracks[0]?.artist ?? "Unknown Artist").split(",")[0]?.trim() ||
+                    "Unknown Artist";
+                return {
+                    name,
+                    tracks: sortedTracks,
+                    coverUrl: sortedTracks.find((i) => i.coverUrl)?.coverUrl ?? null,
+                    hasMotion: sortedTracks.some((i) => Boolean(i.motion_cover_url)),
+                    artist: primaryArtist,
+                };
+            });
     }, [tracks]);
 
-    const filtered = albums.filter((a) =>
-        a.name.toLowerCase().includes(query.trim().toLowerCase())
-    );
+    const filtered = useMemo(() => {
+        const q = query.trim().toLowerCase();
+        if (!q) return albums;
+        return albums.filter(
+            (a) => a.name.toLowerCase().includes(q) || a.artist.toLowerCase().includes(q)
+        );
+    }, [albums, query]);
 
     const active = albums.find((a) => a.name === selectedAlbum) ?? filtered[0] ?? null;
 
     useEffect(() => {
-        if (active) setAlbumNameInput(active.name);
+        if (active) {
+            setAlbumNameInput(active.name);
+            setStatusMsg(null);
+        }
     }, [active?.name]);
+
+    const showFeedback = (msg: string) => {
+        setStatusMsg(msg);
+        window.setTimeout(() => {
+            setStatusMsg((cur) => (cur === msg ? null : cur));
+        }, 2500);
+    };
 
     const handleRename = async (e: React.FormEvent) => {
         e.preventDefault();
         if (!active || !albumNameInput.trim() || albumNameInput.trim() === active.name) return;
         setSaving(true);
         try {
-            await bulkUpdateAlbum(active.name, { newAlbum: albumNameInput.trim() });
-            setSelectedAlbum(albumNameInput.trim());
+            const nextName = albumNameInput.trim();
+            await bulkUpdateAlbum(active.name, { newAlbum: nextName });
+            setSelectedAlbum(nextName);
             onRefresh();
+            showFeedback("Album renamed");
         } finally {
             setSaving(false);
         }
@@ -56,27 +97,48 @@ export function AlbumsStudio({ tracks, onRefresh }: AlbumsStudioProps) {
 
     const handleAlbumCover = async (file?: File) => {
         if (!file || !active || active.tracks.length === 0) return;
-        const coverUrl = await uploadTrackCover(active.tracks[0].id, file);
-        await bulkUpdateAlbum(active.name, { coverUrl });
-        onRefresh();
+        setUploadingCover(true);
+        try {
+            const coverUrl = await uploadTrackCover(active.tracks[0].id, file);
+            await bulkUpdateAlbum(active.name, { coverUrl });
+            onRefresh();
+            showFeedback("Cover applied to all tracks");
+        } finally {
+            setUploadingCover(false);
+            if (coverInputRef.current) coverInputRef.current.value = "";
+        }
     };
 
+    const isDirty = Boolean(active && albumNameInput.trim() && albumNameInput.trim() !== active.name);
+
     return (
-        <div className="grid grid-cols-[360px_1fr] gap-6 h-[calc(100vh-140px)] min-h-[540px]">
-            <div className="flex flex-col rounded-2xl border border-white/10 bg-neutral-900/50 overflow-hidden">
-                <div className="p-3 border-b border-white/10">
-                    <div className="relative">
-                        <Search className="w-4 h-4 text-neutral-500 absolute left-3 top-1/2 -translate-y-1/2" />
+        <div className="grid grid-cols-[360px_1fr] h-full overflow-hidden">
+            <div className="flex flex-col h-full border-r border-zinc-800/80 bg-[#09090b] overflow-hidden">
+                <search className="h-12 shrink-0 px-3 border-b border-zinc-800/80 flex items-center justify-between gap-2">
+                    <div className="relative flex-1 flex items-center">
+                        <label htmlFor={searchId} className="visually-hidden">
+                            Filter albums
+                        </label>
+                        <Search className="h-3.5 w-3.5 text-zinc-500 absolute left-2.5 pointer-events-none" />
                         <input
-                            type="text"
+                            id={searchId}
+                            name="q"
+                            type="search"
+                            autoCorrect="off"
+                            autoCapitalize="none"
+                            spellCheck={false}
                             value={query}
                             onChange={(e) => setQuery(e.target.value)}
-                            placeholder="Search albums..."
-                            className="w-full pl-9 pr-3 py-2 rounded-xl bg-neutral-950 border border-white/10 text-sm text-white placeholder:text-neutral-500 focus:outline-none focus:border-emerald-400"
+                            placeholder="Filter albums..."
+                            className="h-8 w-full rounded-md border border-zinc-800 bg-[#0c0c0e] pl-8 pr-2.5 text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-zinc-600"
                         />
                     </div>
-                </div>
-                <div className="flex-1 overflow-y-auto divide-y divide-white/5">
+                    <span className="shrink-0 font-mono text-[11px] tabular-nums text-zinc-500">
+                        {filtered.length}/{albums.length}
+                    </span>
+                </search>
+
+                <div className="studio-scroll flex-1 overflow-y-auto divide-y divide-zinc-800/50">
                     {filtered.map((album) => {
                         const isSelected = active?.name === album.name;
                         return (
@@ -84,23 +146,34 @@ export function AlbumsStudio({ tracks, onRefresh }: AlbumsStudioProps) {
                                 key={album.name}
                                 type="button"
                                 onClick={() => setSelectedAlbum(album.name)}
-                                className={`w-full flex items-center gap-3 px-3.5 py-2.5 text-left transition-colors cursor-pointer ${
-                                    isSelected ? "bg-emerald-500/15" : "hover:bg-white/5"
+                                className={`w-full flex items-center gap-3 px-3 py-2 text-left transition-colors cursor-pointer ${
+                                    isSelected
+                                        ? "bg-zinc-800/75 text-zinc-100"
+                                        : "hover:bg-zinc-900/70 text-zinc-300"
                                 }`}
                             >
                                 {album.coverUrl ? (
-                                    <img src={album.coverUrl} alt={album.name} className="w-10 h-10 shrink-0 rounded object-cover" />
+                                    <img
+                                        src={album.coverUrl}
+                                        alt=""
+                                        className="h-8 w-8 shrink-0 rounded object-cover bg-zinc-900 border border-zinc-800"
+                                    />
                                 ) : (
-                                    <div className="w-10 h-10 shrink-0 rounded bg-neutral-800 flex items-center justify-center text-neutral-500">
-                                        <Disc3 className="w-5 h-5" />
+                                    <div className="h-8 w-8 shrink-0 rounded bg-zinc-900 border border-zinc-800 flex items-center justify-center text-zinc-500">
+                                        <Disc3 className="h-4 w-4" />
                                     </div>
                                 )}
                                 <div className="min-w-0 flex-1">
-                                    <p className={`text-sm font-medium truncate ${isSelected ? "text-emerald-300" : "text-white"}`}>
-                                        {album.name}
-                                    </p>
-                                    <p className="text-xs text-neutral-400 truncate">
-                                        {album.artist} • {album.tracks.length} tracks
+                                    <div className="flex items-center justify-between gap-2">
+                                        <p className="truncate text-xs font-medium text-zinc-100">
+                                            {album.name}
+                                        </p>
+                                        <span className="shrink-0 font-mono text-[10px] tabular-nums text-zinc-500">
+                                            {album.tracks.length} trk
+                                        </span>
+                                    </div>
+                                    <p className="mt-0.5 truncate text-[11px] text-zinc-500">
+                                        {album.artist}
                                     </p>
                                 </div>
                             </button>
@@ -110,78 +183,143 @@ export function AlbumsStudio({ tracks, onRefresh }: AlbumsStudioProps) {
             </div>
 
             {active ? (
-                <div className="flex flex-col gap-6 rounded-2xl border border-white/10 bg-neutral-900/50 p-6 overflow-y-auto">
-                    <div className="flex items-center gap-6">
-                        <div className="w-36 h-36 shrink-0 rounded-xl overflow-hidden bg-neutral-800 border border-white/10">
-                            {active.coverUrl && (
-                                <img src={active.coverUrl} alt={active.name} className="w-full h-full object-cover" />
+                <div className="flex flex-col h-full overflow-hidden bg-[#09090b]">
+                    <header className="h-12 shrink-0 px-6 border-b border-zinc-800/80 flex items-center justify-between gap-4">
+                        <div className="flex items-center gap-2 min-w-0">
+                            <span className="text-xs text-zinc-500">Albums</span>
+                            <span className="text-xs text-zinc-700">/</span>
+                            <h1 className="truncate text-xs font-semibold text-zinc-100">
+                                {active.name}
+                            </h1>
+                            {isDirty && (
+                                <span className="ml-1 rounded border border-amber-800/60 bg-amber-950/40 px-1.5 py-0.5 font-mono text-[10px] text-amber-300">
+                                    Unsaved
+                                </span>
                             )}
-                        </div>
-                        <div className="flex flex-col gap-3 flex-1">
-                            <h2 className="text-2xl font-bold text-white">{active.name}</h2>
-                            <p className="text-sm text-neutral-400">
-                                {active.artist} • {active.tracks.length} tracks
-                            </p>
-                            <button
-                                type="button"
-                                onClick={() => coverInputRef.current?.click()}
-                                className="flex items-center gap-2 px-4 py-2 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-xs font-medium text-white w-fit cursor-pointer"
+                            <span
+                                role="status"
+                                aria-live="polite"
+                                className={`ml-1 inline-flex items-center gap-1 text-xs text-zinc-400 transition-opacity ${
+                                    statusMsg ? "opacity-100" : "opacity-0"
+                                }`}
                             >
-                                <ImagePlus className="w-4 h-4" />
-                                Replace Album Cover (All Tracks)
-                            </button>
-                            <input
-                                ref={coverInputRef}
-                                type="file"
-                                accept="image/*"
-                                onChange={(e) => handleAlbumCover(e.target.files?.[0])}
-                                className="hidden"
-                            />
+                                <Check className="h-3 w-3 text-zinc-300" />
+                                {statusMsg ?? ""}
+                            </span>
                         </div>
-                    </div>
 
-                    <form onSubmit={handleRename} className="flex items-end gap-3">
-                        <label className="flex flex-col gap-1.5 text-xs flex-1 max-w-md">
-                            <span className="text-neutral-400 font-medium">Album Name (Bulk Rename)</span>
-                            <input
-                                type="text"
-                                value={albumNameInput}
-                                onChange={(e) => setAlbumNameInput(e.target.value)}
-                                className="px-3.5 py-2 rounded-lg bg-neutral-950 border border-white/10 text-sm text-white focus:outline-none focus:border-emerald-400"
-                            />
-                        </label>
                         <button
                             type="submit"
-                            disabled={saving}
-                            className="flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-black text-sm font-semibold cursor-pointer"
+                            form={formId}
+                            disabled={saving || !isDirty}
+                            className="inline-flex items-center gap-1.5 rounded-md bg-zinc-100 px-3 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-white disabled:opacity-40 transition-colors cursor-pointer"
                         >
-                            <Save className="w-4 h-4" />
-                            Save
+                            {saving ? "Saving..." : "Save rename"}
                         </button>
-                    </form>
+                    </header>
 
-                    <div className="flex flex-col gap-2">
-                        <h3 className="text-xs font-semibold uppercase tracking-wider text-neutral-400">
-                            Tracks in Album
-                        </h3>
-                        <div className="divide-y divide-white/5 rounded-xl border border-white/10 bg-neutral-950/60">
-                            {active.tracks.map((track, idx) => (
-                                <div key={track.id} className="flex items-center justify-between px-4 py-2.5 text-sm">
-                                    <span className="text-neutral-300">
-                                        <span className="text-neutral-500 mr-3 tabular-nums">
-                                            {track.trackNumber ?? idx + 1}
-                                        </span>
-                                        {track.title}
-                                    </span>
-                                    <span className="text-xs text-neutral-500">{track.artist}</span>
+                    <div className="studio-scroll flex-1 overflow-y-auto p-6">
+                        <div className="max-w-3xl space-y-6">
+                            <section className="flex items-start gap-5 pb-6 border-b border-zinc-800/80">
+                                <div className="h-24 w-24 shrink-0 rounded-md overflow-hidden bg-zinc-900 border border-zinc-800 flex items-center justify-center text-zinc-600">
+                                    {active.coverUrl ? (
+                                        <img
+                                            src={active.coverUrl}
+                                            alt={active.name}
+                                            className="h-full w-full object-cover"
+                                        />
+                                    ) : (
+                                        <Disc3 className="h-8 w-8" />
+                                    )}
                                 </div>
-                            ))}
+
+                                <div className="flex-1 min-w-0 space-y-3">
+                                    <div>
+                                        <h2 className="text-base font-semibold text-zinc-100 truncate">
+                                            {active.name}
+                                        </h2>
+                                        <p className="mt-0.5 text-xs text-zinc-400">
+                                            {active.artist} · {active.tracks.length} tracks
+                                            {active.hasMotion ? " · Motion cover active" : ""}
+                                        </p>
+                                    </div>
+
+                                    <div>
+                                        <button
+                                            type="button"
+                                            disabled={uploadingCover}
+                                            onClick={() => coverInputRef.current?.click()}
+                                            className="inline-flex items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800 disabled:opacity-50 transition-colors cursor-pointer"
+                                        >
+                                            <ImagePlus className="h-3.5 w-3.5 text-zinc-400" />
+                                            {uploadingCover ? "Uploading..." : "Replace cover for all tracks"}
+                                        </button>
+                                        <input
+                                            ref={coverInputRef}
+                                            type="file"
+                                            accept="image/*"
+                                            tabIndex={-1}
+                                            onChange={(e) => handleAlbumCover(e.target.files?.[0])}
+                                            className="visually-hidden"
+                                        />
+                                    </div>
+                                </div>
+                            </section>
+
+                            <form id={formId} onSubmit={handleRename} className="max-w-md flex flex-col gap-1.5">
+                                <label htmlFor={renameId} className="text-xs font-medium text-zinc-300">
+                                    Album title <span className="font-normal text-zinc-500">(bulk update)</span>
+                                </label>
+                                <input
+                                    id={renameId}
+                                    name="albumName"
+                                    type="text"
+                                    required
+                                    value={albumNameInput}
+                                    onChange={(e) => setAlbumNameInput(e.target.value)}
+                                    className="h-9 rounded-md border border-zinc-800 bg-[#0c0c0e] px-3 text-xs text-zinc-100 focus:border-zinc-500"
+                                />
+                            </form>
+
+                            <section className="space-y-2">
+                                <h3 className="text-xs font-medium text-zinc-400">Tracklist</h3>
+                                <div className="rounded-md border border-zinc-800/80 bg-[#0c0c0e] overflow-hidden">
+                                    <table className="w-full text-left border-collapse">
+                                        <thead>
+                                            <tr className="border-b border-zinc-800/80 text-[11px] font-medium text-zinc-500">
+                                                <th className="w-12 py-2 pl-3 pr-2 font-mono">#</th>
+                                                <th className="py-2 px-2">Title</th>
+                                                <th className="py-2 px-2">Artists</th>
+                                                <th className="w-16 py-2 pl-2 pr-3 text-right font-mono">Time</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody className="divide-y divide-zinc-800/50 text-xs">
+                                            {active.tracks.map((track, idx) => (
+                                                <tr key={track.id} className="hover:bg-zinc-900/50">
+                                                    <td className="py-2 pl-3 pr-2 font-mono text-[11px] tabular-nums text-zinc-500">
+                                                        {track.trackNumber ?? idx + 1}
+                                                    </td>
+                                                    <td className="py-2 px-2 font-medium text-zinc-200">
+                                                        {track.title}
+                                                    </td>
+                                                    <td className="py-2 px-2 text-zinc-400">
+                                                        {track.artist ?? "—"}
+                                                    </td>
+                                                    <td className="py-2 pl-2 pr-3 text-right font-mono text-[11px] tabular-nums text-zinc-500">
+                                                        {formatDuration(track.durationMs)}
+                                                    </td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </section>
                         </div>
                     </div>
                 </div>
             ) : (
-                <div className="flex items-center justify-center rounded-2xl border border-white/10 bg-neutral-900/50 text-sm text-neutral-500">
-                    No albums found
+                <div className="flex items-center justify-center h-full text-xs text-zinc-500">
+                    No albums in catalog
                 </div>
             )}
         </div>
