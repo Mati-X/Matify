@@ -10,7 +10,7 @@ export interface LyricWord {
 export interface LyricLine {
     time: number; // czas w sekundach
     text: string;
-    singer?: 1 | 2;
+    singer?: 1 | 2 | 3;
     words?: LyricWord[];
 }
 

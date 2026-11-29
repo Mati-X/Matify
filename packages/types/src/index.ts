@@ -25,7 +25,7 @@ export interface LyricWord {
 export interface LyricLine {
     time: number;
     text: string;
-    singer?: 1 | 2;
+    singer?: 1 | 2 | 3;
     words?: LyricWord[];
 }
 

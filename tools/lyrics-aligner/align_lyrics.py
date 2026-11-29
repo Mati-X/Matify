@@ -17,9 +17,11 @@ from minio import Minio
 from whisper.audio import SAMPLE_RATE, load_audio, log_mel_spectrogram, pad_or_trim
 
 LINE_REGEX = re.compile(r"^\[(\d{1,3}):(\d{2}(?:\.\d+)?)\]\s*(.*)$")
-SINGER_PREFIX_REGEX = re.compile(r"^v([12]):\s*(.*)$", re.IGNORECASE)
+SINGER_PREFIX_REGEX = re.compile(r"^(v[123]|v1\+v2|both):\s*(.*)$", re.IGNORECASE)
 WORD_TAG_REGEX = re.compile(r"<\d{1,3}:\d{2}(?:\.\d+)?>")
 INSTRUMENTAL_TOKENS = {"", "···", "♪", "..."}
+MAX_WORD_DURATION = 1.6
+LINE_END_GAP = 0.04
 WHISPER_TO_ISO3 = {
     "pl": "pol",
     "en": "eng",
@@ -67,7 +69,13 @@ def parse_plain_lrc(lrc_text: str) -> list[ParsedLine]:
         singer: int | None = None
         singer_match = SINGER_PREFIX_REGEX.match(text)
         if singer_match:
-            singer = int(singer_match.group(1))
+            tag = singer_match.group(1).lower()
+            if tag == "v1":
+                singer = 1
+            elif tag == "v2":
+                singer = 2
+            else:
+                singer = 3
             text = singer_match.group(2)
         clean = WORD_TAG_REGEX.sub("", text).strip()
         lines.append(ParsedLine(time=t, text=clean, singer=singer))
@@ -199,6 +207,71 @@ def repair_collapsed_alignment(
     return distribute_proportionally([w.text for w in words], line_start, target_end)
 
 
+def enforce_global_boundaries(
+    entries: list[tuple[float, int | None, list[WordTiming] | None, str]],
+) -> list[tuple[float, int | None, list[WordTiming] | None, str]]:
+    """Ensure every line finishes cleanly before the next line begins, with monotonic word timings."""
+    n = len(entries)
+    for i in range(n):
+        line_time, singer, words, raw_text = entries[i]
+        if not words:
+            continue
+
+        # Cap overly long single words (e.g. trailing ad-libs before silence)
+        for k, w in enumerate(words):
+            if w.end - w.start > MAX_WORD_DURATION:
+                w.end = w.start + MAX_WORD_DURATION
+            if k + 1 < len(words) and words[k + 1].start > w.end:
+                # Keep gap only if it's a real pause, otherwise cap
+                pass
+
+        # Find the next line's actual start time
+        next_start: float | None = None
+        if i + 1 < n:
+            next_time, _, next_words, _ = entries[i + 1]
+            next_start = next_words[0].start if next_words else next_time
+
+        if next_start is not None:
+            hard_end = next_start - LINE_END_GAP
+            line_start = words[0].start
+
+            # If this line's start drifted past or right onto next_start, pull it back or clamp
+            if hard_end <= line_start + 0.12:
+                # Shift/compress gently if there is room after previous line
+                prev_end = 0.0
+                if i > 0:
+                    prev_t, _, prev_w, _ = entries[i - 1]
+                    prev_end = (prev_w[-1].end + LINE_END_GAP) if prev_w else prev_t
+                available_start = min(line_start, max(prev_end, next_start - max(0.3, 0.12 * len(words))))
+                if next_start - available_start >= 0.16:
+                    words = distribute_proportionally(
+                        [w.text for w in words],
+                        available_start,
+                        next_start - LINE_END_GAP,
+                    )
+                    line_start = words[0].start
+                else:
+                    hard_end = max(line_start + 0.12, next_start)
+
+            actual_end = words[-1].end
+            if actual_end > hard_end and hard_end > line_start + 0.08:
+                scale = (hard_end - line_start) / max(1e-6, actual_end - line_start)
+                for w in words:
+                    w.start = line_start + (w.start - line_start) * scale
+                    w.end = line_start + (w.end - line_start) * scale
+
+        # Final per-word monotonicity & minimum duration pass
+        for k in range(len(words)):
+            if k > 0 and words[k].start < words[k - 1].end:
+                words[k].start = words[k - 1].end
+            if words[k].end <= words[k].start:
+                words[k].end = words[k].start + 0.05
+
+        entries[i] = (words[0].start, singer, words, raw_text)
+
+    return entries
+
+
 def align_track_lyrics(
     model,
     audio_path: Path,
@@ -225,35 +298,36 @@ def align_track_lyrics(
         print("  Generating CTC phoneme emissions...")
         full_emissions, stride = ctc.generate_emissions(ctc_aligner.alignment_model, audio)
 
-    out_lines: list[str] = []
+    raw_entries: list[tuple[float, int | None, list[WordTiming] | None, str]] = []
     prev_line_time = 0.0
 
     for i, line in enumerate(parsed):
         if line.text in INSTRUMENTAL_TOKENS:
             t = max(prev_line_time, line.time)
             prev_line_time = t
-            out_lines.append(f"[{format_ts(t)}] {line.text}")
+            raw_entries.append((t, None, None, line.text))
             continue
 
         next_time = parsed[i + 1].time if i + 1 < len(parsed) else total_dur
-        pad = 0.6
+        pad = 0.55
         slice_start = max(prev_line_time, line.time - pad)
-        slice_end = min(total_dur, max(line.time + 0.5, next_time + pad))
+        slice_end = min(total_dur, max(line.time + 0.5, next_time + 0.35))
         chunk = audio[int(slice_start * SAMPLE_RATE) : int(slice_end * SAMPLE_RATE)]
 
         if len(chunk) < int(0.1 * SAMPLE_RATE):
             t = max(prev_line_time, line.time)
             prev_line_time = t
-            prefix = f"v{line.singer}: " if line.singer in (1, 2) else ""
-            out_lines.append(f"[{format_ts(t)}] {prefix}{line.text}")
+            raw_entries.append((t, line.singer, None, line.text))
             continue
 
-        align_text = re.sub(r"(?<=\w)-(?=\w)", "- ", line.text)
+        # Strip standalone dashes (— / –) so they don't steal word timestamps
+        cleaned_line = re.sub(r"(?:^|\s)[—–]+(?:\s|$)", " ", line.text).strip()
+        align_text = re.sub(r"(?<=\w)-(?=\w)", "- ", cleaned_line)
         expected_tokens = align_text.split()
         words: list[WordTiming] = []
 
         # Primary: phoneme-level CTC forced alignment
-        if ctc_aligner is not None and full_emissions is not None:
+        if ctc_aligner is not None and full_emissions is not None and expected_tokens:
             try:
                 f_start = max(0, int(slice_start * 1000 / stride))
                 f_end = min(len(full_emissions), int(slice_end * 1000 / stride))
@@ -272,7 +346,7 @@ def align_track_lyrics(
                 print(f"  [warn] Line {i} CTC failed ({exc}), falling back to Whisper")
 
         # Fallback: Whisper large-v3-turbo alignment
-        if not words:
+        if not words and expected_tokens:
             try:
                 result = model.align(
                     chunk,
@@ -300,22 +374,38 @@ def align_track_lyrics(
         if not words:
             t = max(prev_line_time, line.time)
             prev_line_time = t
-            prefix = f"v{line.singer}: " if line.singer in (1, 2) else ""
-            out_lines.append(f"[{format_ts(t)}] {prefix}{line.text}")
+            raw_entries.append((t, line.singer, None, line.text))
             continue
 
-        effective_end = min(slice_end, next_time + 0.15) if next_time > line.time else slice_end
+        effective_end = min(slice_end, next_time + 0.1) if next_time > line.time else slice_end
         if len(words) != len(expected_tokens):
             fallback_start = max(prev_line_time, line.time)
-            fallback_end = min(effective_end, max(fallback_start + 0.8, next_time - 0.05)) if next_time > fallback_start else slice_end
+            fallback_end = min(effective_end, max(fallback_start + 0.8, next_time - LINE_END_GAP)) if next_time > fallback_start else slice_end
             words = distribute_proportionally(expected_tokens, fallback_start, fallback_end)
+        elif next_time > line.time + 0.3 and words[0].start >= next_time - 0.15:
+            # Guard against line drifting completely onto the next line's start
+            words = distribute_proportionally(
+                [w.text for w in words],
+                max(prev_line_time, line.time),
+                max(prev_line_time + 0.3, next_time - LINE_END_GAP),
+            )
         else:
             words = repair_collapsed_alignment(words, max(prev_line_time, words[0].start), next_time)
             words = spread_tied_words(words, effective_end)
-        actual_line_time = max(prev_line_time, words[0].start)
-        prev_line_time = actual_line_time
 
-        last_end = min(effective_end, max(words[-1].start + 0.08, words[-1].end))
+        prev_line_time = max(prev_line_time, words[0].start)
+        raw_entries.append((words[0].start, line.singer, words, line.text))
+
+    final_entries = enforce_global_boundaries(raw_entries)
+
+    out_lines: list[str] = []
+    for line_time, singer, words, raw_text in final_entries:
+        prefix = f"v{singer}: " if singer in (1, 2, 3) else ""
+        if not words:
+            out_lines.append(f"[{format_ts(line_time)}] {prefix}{raw_text}")
+            continue
+
+        last_end = words[-1].end
         formatted = ""
         for idx, w in enumerate(words):
             token = f"<{format_ts(w.start)}>{w.text}"
@@ -326,9 +416,7 @@ def align_track_lyrics(
             else:
                 formatted += f" {token}"
         formatted += f" <{format_ts(last_end)}>"
-
-        prefix = f"v{line.singer}: " if line.singer in (1, 2) else ""
-        out_lines.append(f"[{format_ts(actual_line_time)}] {prefix}{formatted}")
+        out_lines.append(f"[{format_ts(line_time)}] {prefix}{formatted}")
 
     return "\n".join(out_lines)
 

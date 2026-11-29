@@ -7,12 +7,12 @@ export interface LyricWord {
 export interface LyricLine {
     time: number;
     text: string;
-    singer?: 1 | 2;
+    singer?: 1 | 2 | 3;
     words?: LyricWord[];
 }
 
 const LINE_TAG_REGEX = /^\[(\d{1,3}):(\d{2}(?:\.\d+)?)\]\s*(.*)$/;
-const SINGER_PREFIX_REGEX = /^v([12]):\s*(.*)$/i;
+const SINGER_PREFIX_REGEX = /^(v[123]|v1\+v2|both):\s*(.*)$/i;
 const WORD_TAG_REGEX = /<(\d{1,3}):(\d{2}(?:\.\d+)?)>/g;
 const DEFAULT_LAST_WORD_DURATION = 1.5;
 const MAX_LAST_WORD_DURATION = 3.0;
@@ -70,11 +70,14 @@ export function parseLrc(lrcText: string): LyricLine[] {
         const [, minutes, seconds, matchedText] = match;
         const time = parseTimestamp(minutes, seconds);
 
-        let singer: 1 | 2 | undefined;
+        let singer: 1 | 2 | 3 | undefined;
         let rawText = matchedText;
         const singerMatch = SINGER_PREFIX_REGEX.exec(matchedText);
         if (singerMatch) {
-            singer = Number(singerMatch[1]) as 1 | 2;
+            const tag = singerMatch[1].toLowerCase();
+            if (tag === "v1") singer = 1;
+            else if (tag === "v2") singer = 2;
+            else singer = 3;
             rawText = singerMatch[2];
         }
 
