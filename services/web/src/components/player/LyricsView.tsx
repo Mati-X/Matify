@@ -5,6 +5,7 @@ import InstrumentalDots from "./InstrumentalDots.tsx";
 
 const DEFAULT_SWEEP_GRADIENT =
     "linear-gradient(90deg, rgba(255,255,255,0.98) 0%, rgba(255,255,255,0.98) 38%, rgba(255,255,255,0.3) 62%, rgba(255,255,255,0.3) 100%)";
+const VISUAL_LEAD_SEC = 0.035;
 
 function makeSweepGradient(litColor: string, secondLitColor?: string): string {
     const endLit = secondLitColor ?? litColor;
@@ -91,7 +92,7 @@ function WordByWordLine({
                     progress = 1;
                 } else {
                     const dur = Math.max(0.05, word.end - word.start);
-                    progress = clamp01((time - word.start) / dur);
+                    progress = clamp01((time + VISUAL_LEAD_SEC - word.start) / dur);
                 }
 
                 if (progress > 0 && progress < 1) {
@@ -131,13 +132,20 @@ function WordByWordLine({
         return () => cancelAnimationFrame(rafId);
     }, [words, isActive, isPast, isPlaying, reducedMotion, lineEndTime]);
 
+    let parenDepth = 0;
+
     return (
         <span
-            className={`inline-flex flex-wrap gap-y-1 ${alignRight ? "justify-end" : ""}`}
+            className={`inline-flex flex-wrap items-baseline gap-y-1 ${alignRight ? "justify-end" : ""}`}
         >
             {words.map((word, idx) => {
                 const isLast = idx === words.length - 1;
                 const noTrailingSpace = word.text.endsWith("-") || isLast;
+                const startsParen = word.text.startsWith("(");
+                const isBacking = parenDepth > 0 || startsParen;
+                parenDepth += (word.text.match(/\(/g)?.length ?? 0) - (word.text.match(/\)/g)?.length ?? 0);
+                parenDepth = Math.max(0, parenDepth);
+
                 return (
                     <span
                         key={`${word.start}-${idx}`}
@@ -145,8 +153,8 @@ function WordByWordLine({
                             wordRefs.current[idx] = el;
                         }}
                         className={`inline-block bg-clip-text text-transparent select-none ${
-                            noTrailingSpace ? "" : "mr-[0.26em]"
-                        }`}
+                            isBacking ? "text-[0.82em] font-semibold" : ""
+                        } ${noTrailingSpace ? "" : "mr-[0.26em]"}`}
                         style={{
                             backgroundImage: sweepGradient,
                             backgroundSize: "260% 100%",

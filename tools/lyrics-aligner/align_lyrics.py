@@ -114,10 +114,11 @@ def align_line_with_ctc(
     ctc_aligner: ctc.AlignmentSingleton,
     line_emissions: np.ndarray,
     stride: int,
-    align_text: str,
+    expected_tokens: list[str],
     slice_start: float,
     iso3_lang: str,
 ) -> list[WordTiming]:
+    align_text = " ".join(expected_tokens)
     tokens_starred, text_starred = ctc.preprocess_text(
         align_text,
         romanize=True,
@@ -132,17 +133,72 @@ def align_line_with_ctc(
     spans = ctc.get_spans(tokens_starred, segments, blank_token)
     results = ctc.postprocess_results(text_starred, spans, stride, scores)
 
+    if len(results) != len(expected_tokens):
+        return []
+
     words: list[WordTiming] = []
     prev_start = slice_start
-    for item in results:
-        text = str(item["text"]).strip()
-        if not text:
-            continue
+    for idx, item in enumerate(results):
         w_start = max(prev_start, slice_start + float(item["start"]))
         w_end = max(w_start + 0.05, slice_start + float(item["end"]))
         prev_start = w_start
-        words.append(WordTiming(start=w_start, end=w_end, text=text))
+        words.append(WordTiming(start=w_start, end=w_end, text=expected_tokens[idx]))
     return words
+
+
+def estimate_global_offset(
+    parsed: list[ParsedLine],
+    full_emissions: np.ndarray,
+    stride: int,
+    total_dur: float,
+    ctc_aligner: ctc.AlignmentSingleton,
+    iso3_lang: str,
+) -> float:
+    """Estimate uniform LRCLIB time offset using a wide window on the first few vocal lines."""
+    deltas: list[float] = []
+    checked = 0
+
+    for i, line in enumerate(parsed):
+        if line.text in INSTRUMENTAL_TOKENS:
+            continue
+        cleaned = re.sub(r"(?:^|\s)[—–]+(?:\s|$)", " ", line.text).strip()
+        tokens = re.sub(r"(?<=\w)-(?=\w)", "- ", cleaned).split()
+        if len(tokens) < 2:
+            continue
+
+        next_time = parsed[i + 1].time if i + 1 < len(parsed) else total_dur
+        wide_start = max(0.0, line.time - 2.5)
+        wide_end = min(total_dur, max(line.time + 1.0, next_time + 2.5))
+        f_start = max(0, int(wide_start * 1000 / stride))
+        f_end = min(len(full_emissions), int(wide_end * 1000 / stride))
+        if f_end <= f_start + 2:
+            continue
+
+        try:
+            words = align_line_with_ctc(
+                ctc_aligner,
+                full_emissions[f_start:f_end],
+                stride,
+                tokens,
+                wide_start,
+                iso3_lang,
+            )
+            if words:
+                deltas.append(words[0].start - line.time)
+        except Exception:
+            pass
+
+        checked += 1
+        if checked >= 5:
+            break
+
+    if len(deltas) < 3:
+        return 0.0
+
+    median_offset = float(np.median(deltas))
+    if 0.30 <= abs(median_offset) <= 2.5:
+        return median_offset
+    return 0.0
 
 
 def spread_tied_words(words: list[WordTiming], line_end_limit: float) -> list[WordTiming]:
@@ -297,6 +353,11 @@ def align_track_lyrics(
     if ctc_aligner is not None:
         print("  Generating CTC phoneme emissions...")
         full_emissions, stride = ctc.generate_emissions(ctc_aligner.alignment_model, audio)
+        offset = estimate_global_offset(parsed, full_emissions, stride, total_dur, ctc_aligner, iso3_lang)
+        if offset != 0.0:
+            print(f"  Detected LRCLIB global offset: {offset:+.2f}s — adjusting line windows")
+            for line in parsed:
+                line.time = max(0.0, line.time + offset)
 
     raw_entries: list[tuple[float, int | None, list[WordTiming] | None, str]] = []
     prev_line_time = 0.0
@@ -336,7 +397,7 @@ def align_track_lyrics(
                         ctc_aligner,
                         full_emissions[f_start:f_end],
                         stride,
-                        align_text,
+                        expected_tokens,
                         slice_start,
                         iso3_lang,
                     )
