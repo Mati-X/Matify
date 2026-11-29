@@ -1,7 +1,12 @@
 import { usePlayerStore } from "../../store/usePlayerStore.ts";
+import { useUIStore } from "../../store/useUIStore.ts";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Minimize2 } from "lucide-react";
 import type { LyricLine, LyricWord } from "../../api/tracks.ts";
 import InstrumentalDots from "./InstrumentalDots.tsx";
+import LyricsBackgroundShader from "./LyricsBackgroundShader.tsx";
+import { ProgressBar } from "./ProgressBar.tsx";
+import { Controls } from "./Controls.tsx";
 
 const DEFAULT_SWEEP_GRADIENT =
     "linear-gradient(90deg, rgba(255,255,255,0.98) 0%, rgba(255,255,255,0.98) 38%, rgba(255,255,255,0.3) 62%, rgba(255,255,255,0.3) 100%)";
@@ -172,12 +177,20 @@ function WordByWordLine({
     );
 }
 
-function LyricsView() {
+function LyricsView({ isFullscreen = false }: { isFullscreen?: boolean }) {
     const currentTrack = usePlayerStore((state) => state.currentTrack);
     const currentTime = usePlayerStore((state) => state.currentTime);
     const isPlaying = usePlayerStore((state) => state.isPlaying);
     const seek = usePlayerStore((state) => state.seek);
     const duration = usePlayerStore((state) => state.duration);
+    const togglePlay = usePlayerStore((state) => state.togglePlay);
+    const prevTrack = usePlayerStore((state) => state.prevTrack);
+    const nextTrack = usePlayerStore((state) => state.nextTrack);
+    const isShuffled = usePlayerStore((state) => state.isShuffled);
+    const toggleShuffle = usePlayerStore((state) => state.toggleShuffle);
+    const repeatMode = usePlayerStore((state) => state.repeatMode);
+    const cycleRepeatMode = usePlayerStore((state) => state.cycleRepeatMode);
+    const closeFullscreen = useUIStore((state) => state.closeFullscreen);
     const reducedMotion = usePrefersReducedMotion();
 
     const [lyrics, setLyrics] = useState<LyricLine[]>([]);
@@ -315,30 +328,43 @@ function LyricsView() {
         return () => cancelAnimationFrame(rafId);
     }, [activeIndex, isUserScrolling, reducedMotion]);
 
+    const handleExitFullscreen = () => {
+        if (document.fullscreenElement) {
+            document.exitFullscreen?.().catch(() => {});
+        }
+        closeFullscreen();
+    };
+
     return (
-        <div className="absolute inset-0 z-40 flex bg-neutral-950/90 backdrop-blur-3xl gap-12">
+        <div
+            className={`${
+                isFullscreen ? "fixed inset-0 z-50" : "absolute inset-0 z-40"
+            } flex bg-neutral-950 gap-12 overflow-hidden`}
+        >
             <div className="absolute inset-0 overflow-hidden pointer-events-none">
-                {currentTrack?.motion_cover_url ? (
-                    <video
-                        src={currentTrack.motion_cover_url}
-                        autoPlay
-                        loop
-                        muted
-                        playsInline
-                        className="w-full h-full object-cover scale-150 blur-[100px] saturate-150 brightness-60"
-                    />
-                ) : (
-                    <img
-                        src={currentTrack?.coverUrl || ""}
-                        alt=""
-                        className="w-full h-full object-cover scale-150 blur-[100px] saturate-150 brightness-60"
-                    />
-                )}
+                <LyricsBackgroundShader
+                    coverUrl={currentTrack?.coverUrl}
+                    motionCoverUrl={currentTrack?.motion_cover_url}
+                    colorPalette={currentTrack?.colorPalette}
+                    reducedMotion={reducedMotion}
+                />
             </div>
+
+            {isFullscreen && (
+                <button
+                    onClick={handleExitFullscreen}
+                    title="Wyjdź z pełnego ekranu (Esc)"
+                    className="fixed top-5 right-5 z-50 p-2.5 rounded-full bg-black/35 hover:bg-black/55 text-white/75 hover:text-white backdrop-blur-md transition-[background-color,color,transform] duration-150 active:scale-95 cursor-pointer"
+                >
+                    <Minimize2 className="size-5" />
+                </button>
+            )}
 
             {lyrics.length !== 0 && (
                 <div
-                    className="flex-1 overflow-y-auto flex flex-col px-12 py-48 relative z-10 [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]"
+                    className={`flex-1 overflow-y-auto flex flex-col py-48 relative z-10 [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none] ${
+                        isFullscreen ? "px-12" : "px-12 md:px-20 max-w-5xl mx-auto w-full"
+                    }`}
                     style={{
                         maskImage:
                             "linear-gradient(to bottom, transparent 0%, black 18%, black 80%, transparent 100%)",
@@ -423,7 +449,11 @@ function LyricsView() {
                                             ? { color: plainTextColor }
                                             : {}),
                                     }}
-                                    className={`max-w-[88%] text-3xl md:text-4xl tracking-[-0.02em] leading-[1.22] py-4 cursor-pointer transition-opacity duration-300 ease-[cubic-bezier(0.23,1,0.32,1)] ${
+                                    className={`max-w-[92%] tracking-[-0.025em] leading-[1.2] py-5 md:py-6 cursor-pointer transition-opacity duration-300 ease-[cubic-bezier(0.23,1,0.32,1)] ${
+                                        isFullscreen
+                                            ? "text-4xl md:text-5xl xl:text-[3.25rem]"
+                                            : "text-4xl md:text-5xl xl:text-[3.5rem]"
+                                    } ${
                                         isSecondSinger
                                             ? "self-end text-right"
                                             : "self-start text-left"
@@ -465,21 +495,67 @@ function LyricsView() {
                 </div>
             )}
 
-            <div className="flex-1 aspect-square rounded-3xl overflow-hidden relative shrink-0 z-10 hidden lg:block">
-                {currentTrack?.coverUrl && (
-                    <img src={currentTrack.coverUrl} alt="" className="aspect-square w-full p-30 object-cover" />
-                )}
-                {currentTrack?.motion_cover_url && (
-                    <video
-                        src={currentTrack.motion_cover_url}
-                        autoPlay
-                        loop
-                        muted
-                        playsInline
-                        className="aspect-square absolute inset-0 w-full p-30 object-cover"
-                    />
-                )}
-            </div>
+            {isFullscreen && (
+                <div className="flex-1 hidden lg:flex flex-col items-center justify-center px-12 relative z-10">
+                    <div className="w-full max-w-[500px] xl:max-w-[540px] flex flex-col">
+                        <div className="aspect-square w-full rounded-2xl overflow-hidden relative shadow-2xl bg-neutral-900/60">
+                            {currentTrack?.coverUrl && (
+                                <img
+                                    src={currentTrack.coverUrl}
+                                    alt={currentTrack.title}
+                                    className="w-full h-full object-cover"
+                                />
+                            )}
+                            {currentTrack?.motion_cover_url && (
+                                <video
+                                    src={currentTrack.motion_cover_url}
+                                    autoPlay
+                                    loop
+                                    muted
+                                    playsInline
+                                    className="absolute inset-0 w-full h-full object-cover"
+                                />
+                            )}
+                        </div>
+
+                        {currentTrack && (
+                            <div className="mt-6 min-w-0">
+                                <h2 className="text-3xl font-bold text-white tracking-[-0.02em] truncate">
+                                    {currentTrack.title}
+                                </h2>
+                                <p className="text-lg text-white/75 font-medium mt-1 truncate">
+                                    {currentTrack.artist || "Unknown Artist"}
+                                </p>
+                                {currentTrack.album && currentTrack.album !== "Unknown Album" && (
+                                    <p className="text-sm text-white/45 mt-0.5 truncate">
+                                        {currentTrack.album}
+                                    </p>
+                                )}
+                            </div>
+                        )}
+
+                        <div className="mt-6 flex flex-col gap-3">
+                            <ProgressBar
+                                currentTime={currentTime}
+                                duration={duration}
+                                onSeek={seek}
+                            />
+                            <div className="flex justify-center">
+                                <Controls
+                                    isPlaying={isPlaying}
+                                    isShuffled={isShuffled}
+                                    repeatMode={repeatMode}
+                                    onTogglePlay={togglePlay}
+                                    onPrev={prevTrack}
+                                    onNext={nextTrack}
+                                    onToggleShuffle={toggleShuffle}
+                                    onCycleRepeat={cycleRepeatMode}
+                                />
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     );
 }

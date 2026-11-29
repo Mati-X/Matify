@@ -16,6 +16,9 @@ interface UIStore {
     isLyricsOpen: boolean;
     toggleLyrics: () => void;
     closeLyrics: () => void;
+    isFullscreen: boolean;
+    toggleFullscreen: () => void;
+    closeFullscreen: () => void;
     tabs: Tab[];
     activeTabId: string;
     isQueueOpen: boolean;
@@ -33,6 +36,9 @@ export const useUIStore = create<UIStore>((set) => ({
     isLyricsOpen: false,
     toggleLyrics: () => set((s) => ({isLyricsOpen: !s.isLyricsOpen})),
     closeLyrics: () => set({isLyricsOpen: false}),
+    isFullscreen: false,
+    toggleFullscreen: () => set((s) => ({isFullscreen: !s.isFullscreen})),
+    closeFullscreen: () => set({isFullscreen: false}),
     tabs: [{id: 'home', title: 'Home', type: 'home'}],
     activeTabId: 'home',
     openTab: (tab: Tab) =>

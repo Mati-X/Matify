@@ -44,6 +44,8 @@ function renderTabContent(tab: Tab | undefined) {
 function App() {
     const isSearching = useUIStore((s) => s.isSearching);
     const isLyricsOpen = useUIStore((s) => s.isLyricsOpen);
+    const isFullscreen = useUIStore((s) => s.isFullscreen);
+    const closeFullscreen = useUIStore((s) => s.closeFullscreen);
     const isQueueOpen = useUIStore((s) => s.isQueueOpen);
     const isAuthModalOpen = useAuthStore((s) => s.isAuthModalOpen);
     const token = useAuthStore((s) => s.token);
@@ -67,6 +69,25 @@ function App() {
         }
     }, [token, fetchPlaylists]);
 
+    useEffect(() => {
+        const onFullscreenChange = () => {
+            if (!document.fullscreenElement && useUIStore.getState().isFullscreen) {
+                closeFullscreen();
+            }
+        };
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key === "Escape" && useUIStore.getState().isFullscreen) {
+                closeFullscreen();
+            }
+        };
+        document.addEventListener("fullscreenchange", onFullscreenChange);
+        window.addEventListener("keydown", onKeyDown);
+        return () => {
+            document.removeEventListener("fullscreenchange", onFullscreenChange);
+            window.removeEventListener("keydown", onKeyDown);
+        };
+    }, [closeFullscreen]);
+
     return (
         <div className="h-screen bg-neutral-950 flex flex-col text-white overflow-hidden">
             <AudioEngine/>
@@ -80,11 +101,12 @@ function App() {
                     </main>
 
                     {isSearching && <SearchView/>}
+                    {isLyricsOpen && !isFullscreen && <LyricsView/>}
                 </div>
                 {isQueueOpen && <QueueView/>}
             </div>
             <PlayerBar/>
-            {isLyricsOpen && <LyricsView/>}
+            {isFullscreen && <LyricsView isFullscreen/>}
             {isAuthModalOpen && <AuthModal/>}
         </div>
     );
