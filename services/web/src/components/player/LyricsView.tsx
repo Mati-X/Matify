@@ -2,28 +2,19 @@ import { usePlayerStore } from "../../store/usePlayerStore.ts";
 import { useUIStore } from "../../store/useUIStore.ts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Minimize2, Music2 } from "lucide-react";
-import type { LyricLine, LyricWord } from "../../api/tracks.ts";
-import InstrumentalDots from "./InstrumentalDots.tsx";
-import LyricsBackgroundShader from "./LyricsBackgroundShader.tsx";
+import type { LyricLine } from "../../api/tracks.ts";
+import {
+    InstrumentalDots,
+    LyricsBackgroundShader,
+    makeSweepGradient,
+    mixWithWhite,
+    WordByWordLine,
+} from "@matify/media";
 import { ProgressBar } from "./ProgressBar.tsx";
 import { Controls } from "./Controls.tsx";
 
 const DEFAULT_SWEEP_GRADIENT =
     "linear-gradient(90deg, rgba(255,255,255,0.98) 0%, rgba(255,255,255,0.98) 38%, rgba(255,255,255,0.3) 62%, rgba(255,255,255,0.3) 100%)";
-const VISUAL_LEAD_SEC = 0.035;
-
-function makeSweepGradient(litColor: string, secondLitColor?: string): string {
-    const endLit = secondLitColor ?? litColor;
-    return `linear-gradient(90deg, ${litColor} 0%, ${endLit} 38%, rgba(255,255,255,0.3) 62%, rgba(255,255,255,0.3) 100%)`;
-}
-
-function mixWithWhite(hex: string, colorWeightPercent: number): string {
-    return `color-mix(in srgb, ${hex} ${colorWeightPercent}%, #ffffff)`;
-}
-
-function clamp01(value: number): number {
-    return value < 0 ? 0 : value > 1 ? 1 : value;
-}
 
 function usePrefersReducedMotion(): boolean {
     const [reduced, setReduced] = useState(() =>
@@ -40,141 +31,6 @@ function usePrefersReducedMotion(): boolean {
     }, []);
 
     return reduced;
-}
-
-interface WordLineProps {
-    words: LyricWord[];
-    isActive: boolean;
-    isPast: boolean;
-    isPlaying: boolean;
-    currentTime: number;
-    reducedMotion: boolean;
-    alignRight?: boolean;
-    sweepGradient: string;
-}
-
-function WordByWordLine({
-    words,
-    isActive,
-    isPast,
-    isPlaying,
-    currentTime,
-    reducedMotion,
-    alignRight = false,
-    sweepGradient,
-}: WordLineProps) {
-    const wordRefs = useRef<(HTMLSpanElement | null)[]>([]);
-    const anchorRef = useRef({ time: currentTime, perf: performance.now() });
-    const lineEndTime = words[words.length - 1]?.end ?? 0;
-
-    useEffect(() => {
-        anchorRef.current = { time: currentTime, perf: performance.now() };
-    }, [currentTime, isPlaying]);
-
-    useEffect(() => {
-        const getLiveTime = (): number => {
-            const audioEl = document.querySelector("audio");
-            if (audioEl && !Number.isNaN(audioEl.currentTime)) {
-                return audioEl.currentTime;
-            }
-            const elapsed = isPlaying ? (performance.now() - anchorRef.current.perf) / 1000 : 0;
-            return anchorRef.current.time + elapsed;
-        };
-
-        const applyWords = (time: number): boolean => {
-            let anyInProgress = false;
-
-            for (let i = 0; i < words.length; i++) {
-                const el = wordRefs.current[i];
-                if (!el) continue;
-
-                const word = words[i];
-                let progress: number;
-
-                if (!isActive && !isPast) {
-                    progress = 0;
-                } else if (isPast && time >= lineEndTime) {
-                    progress = 1;
-                } else {
-                    const dur = Math.max(0.05, word.end - word.start);
-                    progress = clamp01((time + VISUAL_LEAD_SEC - word.start) / dur);
-                }
-
-                if (progress > 0 && progress < 1) {
-                    anyInProgress = true;
-                }
-
-                el.style.backgroundPosition = `${(1 - progress) * 100}% 0`;
-
-                if ((isActive || (isPast && time < lineEndTime)) && !reducedMotion) {
-                    const isCurrentWord = progress > 0 && progress < 1;
-                    const lift = isCurrentWord ? Math.sin(progress * Math.PI) : 0;
-                    el.style.transform = `translate3d(0, ${(-1.25 * lift).toFixed(2)}px, 0)`;
-                } else {
-                    el.style.transform = "translate3d(0, 0, 0)";
-                }
-            }
-
-            return anyInProgress;
-        };
-
-        const initialTime = getLiveTime();
-        const stillInProgress = applyWords(initialTime);
-        const needsLoop = isPlaying && (isActive || (isPast && (stillInProgress || initialTime < lineEndTime)));
-
-        if (!needsLoop) return;
-
-        let rafId = 0;
-        const tick = () => {
-            const liveTime = getLiveTime();
-            const active = applyWords(liveTime);
-            if (isActive || active || liveTime < lineEndTime) {
-                rafId = requestAnimationFrame(tick);
-            }
-        };
-
-        rafId = requestAnimationFrame(tick);
-        return () => cancelAnimationFrame(rafId);
-    }, [words, isActive, isPast, isPlaying, reducedMotion, lineEndTime]);
-
-    let parenDepth = 0;
-
-    return (
-        <span
-            className={`inline-flex flex-wrap items-baseline gap-y-1 ${alignRight ? "justify-end" : ""}`}
-        >
-            {words.map((word, idx) => {
-                const isLast = idx === words.length - 1;
-                const noTrailingSpace = word.text.endsWith("-") || isLast;
-                const startsParen = word.text.startsWith("(");
-                const isBacking = parenDepth > 0 || startsParen;
-                parenDepth += (word.text.match(/\(/g)?.length ?? 0) - (word.text.match(/\)/g)?.length ?? 0);
-                parenDepth = Math.max(0, parenDepth);
-
-                return (
-                    <span
-                        key={`${word.start}-${idx}`}
-                        ref={(el) => {
-                            wordRefs.current[idx] = el;
-                        }}
-                        className={`inline-block bg-clip-text text-transparent select-none ${
-                            isBacking ? "text-[0.82em] font-semibold" : ""
-                        } ${noTrailingSpace ? "" : "mr-[0.26em]"}`}
-                        style={{
-                            backgroundImage: sweepGradient,
-                            backgroundSize: "260% 100%",
-                            backgroundPosition: isPast ? "0% 0" : "100% 0",
-                            WebkitBackgroundClip: "text",
-                            WebkitTextFillColor: "transparent",
-                            willChange: isActive && !reducedMotion ? "transform, background-position" : "auto",
-                        }}
-                    >
-                        {word.text}
-                    </span>
-                );
-            })}
-        </span>
-    );
 }
 
 function LyricsView({ isFullscreen = false }: { isFullscreen?: boolean }) {
@@ -196,6 +52,7 @@ function LyricsView({ isFullscreen = false }: { isFullscreen?: boolean }) {
     const coverVideoRef = useRef<HTMLVideoElement | null>(null);
 
     const [lyrics, setLyrics] = useState<LyricLine[]>([]);
+    const [singerColors, setSingerColors] = useState<Record<number, string>>({});
     const [loading, setLoading] = useState(true);
 
     const [isUserScrolling, setIsUserScrolling] = useState(false);
@@ -221,11 +78,17 @@ function LyricsView({ isFullscreen = false }: { isFullscreen?: boolean }) {
                 }
 
                 setLyrics(parsed);
+                setSingerColors(
+                    data.singerColors && typeof data.singerColors === "object"
+                        ? data.singerColors
+                        : {}
+                );
                 setLoading(false);
             })
             .catch(() => {
                 if (!cancelled) {
                     setLyrics([]);
+                    setSingerColors({});
                     setLoading(false);
                 }
             });
@@ -243,14 +106,15 @@ function LyricsView({ isFullscreen = false }: { isFullscreen?: boolean }) {
     }, [lyrics, currentTime]);
 
     const duetTheme = useMemo(() => {
-        const hasDuet = lyrics.some((l) => l.singer === 2 || l.singer === 3);
+        const hasCustomColors = Object.keys(singerColors).length > 0;
+        const hasDuet =
+            hasCustomColors ||
+            lyrics.some((l) => (l.singer !== undefined && l.singer >= 2) || l.isGroup);
         if (!hasDuet) {
             return {
                 hasDuet: false,
-                v1Color: "rgba(255,255,255,0.98)",
-                v2Color: "rgba(255,255,255,0.98)",
-                v1Sweep: DEFAULT_SWEEP_GRADIENT,
-                v2Sweep: DEFAULT_SWEEP_GRADIENT,
+                colors: ["rgba(255,255,255,0.98)"],
+                sweeps: [DEFAULT_SWEEP_GRADIENT],
                 bothSweep: DEFAULT_SWEEP_GRADIENT,
             };
         }
@@ -262,18 +126,32 @@ function LyricsView({ isFullscreen = false }: { isFullscreen?: boolean }) {
                 ? palette.lightMuted
                 : "#fcd34d";
 
-        const v1Color = mixWithWhite(primaryRaw, 52);
-        const v2Color = mixWithWhite(secondaryRaw, 65);
+        const defaultColors = [
+            mixWithWhite(primaryRaw, 52),
+            mixWithWhite(secondaryRaw, 65),
+            mixWithWhite("#a5b4fc", 58),
+            mixWithWhite("#6ee7b7", 58),
+            mixWithWhite("#fda4af", 58),
+            mixWithWhite("#f9a8d4", 58),
+        ];
+
+        const maxSinger = Math.max(
+            6,
+            ...lyrics.map((l) => l.singer ?? 1),
+            ...Object.keys(singerColors).map(Number)
+        );
+        const colors: string[] = [];
+        for (let num = 1; num <= maxSinger; num++) {
+            colors.push(singerColors[num] || defaultColors[(num - 1) % defaultColors.length]);
+        }
 
         return {
             hasDuet: true,
-            v1Color,
-            v2Color,
-            v1Sweep: makeSweepGradient(v1Color),
-            v2Sweep: makeSweepGradient(v2Color),
-            bothSweep: makeSweepGradient(v1Color, v2Color),
+            colors,
+            sweeps: colors.map((c) => makeSweepGradient(c)),
+            bothSweep: makeSweepGradient(colors[0], colors[1] ?? colors[0]),
         };
-    }, [lyrics, currentTrack?.colorPalette]);
+    }, [lyrics, currentTrack?.colorPalette, singerColors]);
 
     const handleUserScroll = () => {
         setIsUserScrolling(true);
@@ -444,23 +322,21 @@ function LyricsView({ isFullscreen = false }: { isFullscreen?: boolean }) {
                                 ? 0.55
                                 : Math.max(0.2, 0.45 - distance * 0.06);
 
-                            const isSecondSinger = line.singer === 2;
-                            const isBothSingers = line.singer === 3;
+                            const isGroupLine = Boolean(line.isGroup);
+                            const singerIdx = Math.max(0, (line.singer ?? 1) - 1);
+                            const isRightAligned =
+                                !isGroupLine && line.singer !== undefined && line.singer % 2 === 0;
                             const lineSweep = !duetTheme.hasDuet
                                 ? DEFAULT_SWEEP_GRADIENT
-                                : isBothSingers
+                                : isGroupLine
                                   ? duetTheme.bothSweep
-                                  : isSecondSinger
-                                    ? duetTheme.v2Sweep
-                                    : duetTheme.v1Sweep;
+                                  : duetTheme.sweeps[singerIdx % duetTheme.sweeps.length];
 
                             const plainTextColor = !duetTheme.hasDuet
                                 ? undefined
-                                : isBothSingers
+                                : isGroupLine
                                   ? undefined
-                                  : isSecondSinger
-                                    ? duetTheme.v2Color
-                                    : duetTheme.v1Color;
+                                  : duetTheme.colors[singerIdx % duetTheme.colors.length];
 
                             return (
                                 <div
@@ -478,7 +354,7 @@ function LyricsView({ isFullscreen = false }: { isFullscreen?: boolean }) {
                                             ? "text-3xl md:text-4xl xl:text-[2.75rem] leading-[1.22] py-4"
                                             : "text-4xl md:text-5xl xl:text-[3.5rem] leading-[1.2] py-5 md:py-6"
                                     } ${
-                                        isSecondSinger
+                                        isRightAligned
                                             ? "self-end text-right"
                                             : "self-start text-left"
                                     } ${
@@ -495,14 +371,14 @@ function LyricsView({ isFullscreen = false }: { isFullscreen?: boolean }) {
                                             isPlaying={isPlaying}
                                             currentTime={currentTime}
                                             reducedMotion={reducedMotion}
-                                            alignRight={isSecondSinger}
+                                            alignRight={isRightAligned}
                                             sweepGradient={lineSweep}
                                         />
-                                    ) : isBothSingers && duetTheme.hasDuet ? (
+                                    ) : isGroupLine && duetTheme.hasDuet ? (
                                         <span
                                             className="bg-clip-text text-transparent"
                                             style={{
-                                                backgroundImage: `linear-gradient(90deg, ${duetTheme.v1Color}, ${duetTheme.v2Color})`,
+                                                backgroundImage: `linear-gradient(90deg, ${duetTheme.colors[0]}, ${duetTheme.colors[1]})`,
                                                 WebkitBackgroundClip: "text",
                                                 WebkitTextFillColor: "transparent",
                                             }}

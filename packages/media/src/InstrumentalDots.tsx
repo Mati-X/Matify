@@ -1,23 +1,25 @@
 import { useEffect, useRef } from "react";
 
-interface InstrumentalDotsProps {
+export interface InstrumentalDotsProps {
     startTime: number;
     endTime: number;
     currentTime: number;
     isActive: boolean;
     isPlaying: boolean;
+    audioElement?: HTMLAudioElement | null;
 }
 
 function clamp01(v: number): number {
     return v < 0 ? 0 : v > 1 ? 1 : v;
 }
 
-export default function InstrumentalDots({
+export function InstrumentalDots({
     startTime,
     endTime,
     currentTime,
     isActive,
     isPlaying,
+    audioElement,
 }: InstrumentalDotsProps) {
     const dotRefs = useRef<(HTMLDivElement | null)[]>([]);
     const anchorRef = useRef({ time: currentTime, perf: performance.now() });
@@ -31,7 +33,6 @@ export default function InstrumentalDots({
 
         const applyDots = (time: number) => {
             const progress = clamp01((time - startTime) / duration);
-            // Slight ambient breathing wave across the 3 dots
             const centers = [0.22, 0.5, 0.78];
             const radius = 0.28;
 
@@ -41,7 +42,6 @@ export default function InstrumentalDots({
 
                 const dist = Math.abs(progress - centers[dotIndex]);
                 const raw = clamp01(1 - dist / radius);
-                // Smoothstep for soft, organic swell
                 const intensity = raw * raw * (3 - 2 * raw);
 
                 const opacity = 0.28 + intensity * 0.72;
@@ -52,9 +52,9 @@ export default function InstrumentalDots({
         };
 
         const getLiveTime = (): number => {
-            const audioEl = document.querySelector("audio");
-            if (audioEl && !Number.isNaN(audioEl.currentTime)) {
-                return audioEl.currentTime;
+            const targetAudio = audioElement ?? document.querySelector("audio");
+            if (targetAudio && !Number.isNaN(targetAudio.currentTime)) {
+                return targetAudio.currentTime;
             }
             const elapsed = isPlaying ? (performance.now() - anchorRef.current.perf) / 1000 : 0;
             return anchorRef.current.time + elapsed;
@@ -72,7 +72,7 @@ export default function InstrumentalDots({
 
         rafId = requestAnimationFrame(tick);
         return () => cancelAnimationFrame(rafId);
-    }, [startTime, endTime, isActive, isPlaying]);
+    }, [startTime, endTime, isActive, isPlaying, audioElement]);
 
     return (
         <div className="flex gap-3.5 px-3 py-3 items-center">

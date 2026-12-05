@@ -3,11 +3,10 @@ import { usePlayerStore } from "../../store/usePlayerStore";
 import { useAuthStore } from "../../store/useAuthStore";
 import { EQ_BANDS, useEqualizerStore } from "../../store/useEqualizerStore";
 import { recordPlay } from "../../api/tracks";
-import Hls from "hls.js";
+import { useHlsAudio } from "@matify/media";
 
 export const AudioEngine = () => {
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  const hlsRef = useRef<Hls | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const sourceRef = useRef<MediaElementAudioSourceNode | null>(null);
   const preampRef = useRef<GainNode | null>(null);
@@ -32,60 +31,13 @@ export const AudioEngine = () => {
   }, [currentTrack?.id]);
 
   // Inicjalizacja strumienia HLS / natywnego Safari po zmianie utworu
-  useEffect(() => {
-    const audio = audioRef.current;
-    if (!audio || !currentTrack) return;
-
-    if (hlsRef.current) {
-      hlsRef.current.destroy();
-      hlsRef.current = null;
-    }
-
-    if (Hls.isSupported()) {
-      const hls = new Hls();
-      hlsRef.current = hls;
-
-      hls.loadSource(currentTrack.hlsManifestUrl);
-      hls.attachMedia(audio);
-
-      hls.on(Hls.Events.MANIFEST_PARSED, () => {
-        if (isPlaying) {
-          audio.play().catch((err) => console.warn("Autoplay zablokowany:", err));
-        }
-      });
-
-      hls.on(Hls.Events.ERROR, (_event, data) => {
-        if (data.fatal) {
-          switch (data.type) {
-            case Hls.ErrorTypes.NETWORK_ERROR:
-              hls.startLoad();
-              break;
-            case Hls.ErrorTypes.MEDIA_ERROR:
-              hls.recoverMediaError();
-              break;
-            default:
-              hls.destroy();
-              break;
-          }
-        }
-      });
-    } else if (audio.canPlayType("application/vnd.apple.mpegurl")) {
-      audio.src = currentTrack.hlsManifestUrl;
-      const handleLoadedMetadata = () => {
-        if (isPlaying) {
-          audio.play().catch((err) => console.warn("Autoplay zablokowany:", err));
-        }
-      };
-      audio.addEventListener("loadedmetadata", handleLoadedMetadata, { once: true });
-    }
-
-    return () => {
-      if (hlsRef.current) {
-        hlsRef.current.destroy();
-        hlsRef.current = null;
+  useHlsAudio(audioRef, currentTrack?.hlsManifestUrl, {
+    onManifestParsed: () => {
+      if (usePlayerStore.getState().isPlaying) {
+        audioRef.current?.play().catch((err) => console.warn("Autoplay zablokowany:", err));
       }
-    };
-  }, [currentTrack]);
+    },
+  });
 
   useEffect(() => {
     const audio = audioRef.current;

@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@source "../../../packages/media/src";
 
 body {
   @apply bg-neutral-950 text-white antialiased overflow-x-hidden;

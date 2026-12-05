@@ -1,15 +1,49 @@
 import { useEffect, useRef } from "react";
 import Kawarp from "@kawarp/core";
+import type { ColorPalette } from "@matify/types";
 
-interface LyricsBackgroundShaderProps {
+export interface LyricsBackgroundShaderProps {
     coverUrl?: string | null;
     motionCoverUrl?: string | null;
-    colorPalette?: Record<string, string> | null;
+    colorPalette?: ColorPalette | Record<string, string> | null;
     reducedMotion?: boolean;
     onVideoElement?: (video: HTMLVideoElement | null) => void;
 }
 
-export default function LyricsBackgroundShader({
+function hexLuminance(hex?: string): number | null {
+    if (!hex || !hex.startsWith("#")) return null;
+    const clean = hex.slice(1).trim();
+    const norm =
+        clean.length === 3
+            ? clean
+                  .split("")
+                  .map((c) => c + c)
+                  .join("")
+            : clean.slice(0, 6);
+    if (!/^[0-9a-f]{6}$/i.test(norm)) return null;
+    const r = Number.parseInt(norm.slice(0, 2), 16) / 255;
+    const g = Number.parseInt(norm.slice(2, 4), 16) / 255;
+    const b = Number.parseInt(norm.slice(4, 6), 16) / 255;
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function computeAdaptiveBrightness(
+    colorPalette?: ColorPalette | Record<string, string> | null
+): number {
+    const palette = colorPalette as Record<string, string | undefined> | null | undefined;
+    const samples = [
+        hexLuminance(palette?.vibrant),
+        hexLuminance(palette?.muted),
+        hexLuminance(palette?.lightVibrant),
+        hexLuminance(palette?.darkVibrant),
+    ].filter((v): v is number => v !== null);
+
+    if (samples.length === 0) return 0.82;
+    const avgLum = samples.reduce((a, b) => a + b, 0) / samples.length;
+    return Math.min(0.95, Math.max(0.66, 0.96 - avgLum * 0.42));
+}
+
+export function LyricsBackgroundShader({
     coverUrl,
     motionCoverUrl,
     colorPalette,
@@ -29,9 +63,9 @@ export default function LyricsBackgroundShader({
             blurPasses: 8,
             animationSpeed: 0.9,
             transitionDuration: 900,
-            saturation: 1.35,
+            saturation: 1.55,
             tintColor: [0, 0, 0],
-            tintIntensity: 0.38,
+            tintIntensity: 0.22,
             dithering: 0.008,
             scale: 1.15,
         });
@@ -59,12 +93,13 @@ export default function LyricsBackgroundShader({
         if (!kawarp) return;
 
         let cancelled = false;
+        const palette = colorPalette as Record<string, string | undefined> | null | undefined;
 
         const loadFallbackGradient = () => {
             if (cancelled) return;
-            const c0 = colorPalette?.darkVibrant || colorPalette?.darkMuted || "#141824";
-            const c1 = colorPalette?.vibrant || colorPalette?.lightVibrant || "#2d2246";
-            const c2 = colorPalette?.muted || colorPalette?.darkVibrant || "#1b2c3a";
+            const c0 = palette?.darkVibrant || palette?.darkMuted || "#141824";
+            const c1 = palette?.vibrant || palette?.lightVibrant || "#2d2246";
+            const c2 = palette?.muted || palette?.darkVibrant || "#1b2c3a";
             kawarp.loadGradient([c0, c1, c2], 135);
             if (reducedMotion) kawarp.renderFrame(0);
         };
@@ -119,12 +154,17 @@ export default function LyricsBackgroundShader({
         };
     }, [coverUrl, motionCoverUrl, colorPalette, reducedMotion]);
 
+    const brightness = computeAdaptiveBrightness(colorPalette);
+
     return (
         <>
             <canvas
                 ref={canvasRef}
                 aria-hidden="true"
-                className="w-full h-full block pointer-events-none"
+                className="w-full h-full block pointer-events-none transition-[filter] duration-700"
+                style={{
+                    filter: `brightness(${brightness.toFixed(2)}) saturate(1.22) contrast(1.06)`,
+                }}
             />
             <video
                 ref={(el) => {
