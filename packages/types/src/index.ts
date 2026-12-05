@@ -20,12 +20,14 @@ export interface LyricWord {
     start: number;
     end: number;
     text: string;
+    isBackground?: boolean;
 }
 
 export interface LyricLine {
     time: number;
     text: string;
-    singer?: 1 | 2 | 3;
+    singer?: number;
+    isGroup?: boolean;
     words?: LyricWord[];
 }
 

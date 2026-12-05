@@ -17,7 +17,8 @@ from minio import Minio
 from whisper.audio import SAMPLE_RATE, load_audio, log_mel_spectrogram, pad_or_trim
 
 LINE_REGEX = re.compile(r"^\[(\d{1,3}):(\d{2}(?:\.\d+)?)\]\s*(.*)$")
-SINGER_PREFIX_REGEX = re.compile(r"^(v[123]|v1\+v2|both):\s*(.*)$", re.IGNORECASE)
+META_COLORS_REGEX = re.compile(r"^\[matify-colors:\s*[^\]]+\]$", re.IGNORECASE)
+SINGER_PREFIX_REGEX = re.compile(r"^(v\d+|v1\+v2|both|all):\s*(.*)$", re.IGNORECASE)
 WORD_TAG_REGEX = re.compile(r"<\d{1,3}:\d{2}(?:\.\d+)?>")
 INSTRUMENTAL_TOKENS = {"", "···", "♪", "..."}
 MAX_WORD_DURATION = 1.6
@@ -41,7 +42,7 @@ WHISPER_TO_ISO3 = {
 class ParsedLine:
     time: float
     text: str
-    singer: int | None = None
+    singer: str | None = None
 
 
 @dataclass
@@ -66,16 +67,11 @@ def parse_plain_lrc(lrc_text: str) -> list[ParsedLine]:
             continue
         mins, secs, text = match.groups()
         t = int(mins) * 60 + float(secs)
-        singer: int | None = None
+        singer: str | None = None
         singer_match = SINGER_PREFIX_REGEX.match(text)
         if singer_match:
             tag = singer_match.group(1).lower()
-            if tag == "v1":
-                singer = 1
-            elif tag == "v2":
-                singer = 2
-            else:
-                singer = 3
+            singer = "both" if tag in ("both", "all", "v1+v2") else tag
             text = singer_match.group(2)
         clean = WORD_TAG_REGEX.sub("", text).strip()
         lines.append(ParsedLine(time=t, text=clean, singer=singer))
@@ -460,8 +456,13 @@ def align_track_lyrics(
     final_entries = enforce_global_boundaries(raw_entries)
 
     out_lines: list[str] = []
+    for raw in lrc_text.splitlines():
+        if META_COLORS_REGEX.match(raw.strip()):
+            out_lines.append(raw.strip())
+            break
+
     for line_time, singer, words, raw_text in final_entries:
-        prefix = f"v{singer}: " if singer in (1, 2, 3) else ""
+        prefix = f"{singer}: " if singer else ""
         if not words:
             out_lines.append(f"[{format_ts(line_time)}] {prefix}{raw_text}")
             continue

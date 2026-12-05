@@ -1,7 +1,8 @@
 import type { LyricLine, LyricWord } from "@matify/types";
 
 const LINE_TAG_REGEX = /^\[(\d{1,3}):(\d{2}(?:\.\d+)?)\]\s*(.*)$/;
-const SINGER_PREFIX_REGEX = /^(v[123]|v1\+v2|both):\s*(.*)$/i;
+const SINGER_COLORS_META_REGEX = /^\[matify-colors:\s*([^\]]+)\]$/i;
+const SINGER_PREFIX_REGEX = /^(v\d+|v1\+v2|both|all):\s*(.*)$/i;
 const WORD_TAG_REGEX = /<(\d{1,3}):(\d{2}(?:\.\d+)?)>/g;
 const DEFAULT_LAST_WORD_DURATION = 1.5;
 const MAX_LAST_WORD_DURATION = 3.0;
@@ -21,6 +22,7 @@ function parseLineWords(rawText: string): {
 
     const words: LyricWord[] = [];
     let trailingEndTime: number | null = null;
+    let parenDepth = 0;
 
     for (let i = 0; i < matches.length; i++) {
         const match = matches[i];
@@ -37,7 +39,11 @@ function parseLineWords(rawText: string): {
             continue;
         }
 
-        words.push({ start, end: start, text: wordText });
+        const isBackground = parenDepth > 0 || wordText.startsWith("(");
+        parenDepth += (wordText.match(/\(/g)?.length ?? 0) - (wordText.match(/\)/g)?.length ?? 0);
+        parenDepth = Math.max(0, parenDepth);
+
+        words.push({ start, end: start, text: wordText, ...(isBackground ? { isBackground: true } : {}) });
     }
 
     for (let i = 0; i < words.length - 1; i++) {
@@ -56,6 +62,26 @@ export function formatLrcTimestamp(seconds: number): string {
     return `${minutes.toString().padStart(2, "0")}:${secs.toString().padStart(2, "0")}.${centis.toString().padStart(2, "0")}`;
 }
 
+export function parseSingerColors(lrc: string): Record<number, string> {
+    const colors: Record<number, string> = {};
+    if (!lrc) return colors;
+    for (const line of lrc.split(/\r?\n/)) {
+        const match = SINGER_COLORS_META_REGEX.exec(line.trim());
+        if (!match) continue;
+        for (const pair of match[1].split(",")) {
+            const [rawKey, rawVal] = pair.split("=").map((s) => s?.trim());
+            if (!rawKey || !rawVal) continue;
+            const num = rawKey.toLowerCase().startsWith("v")
+                ? Number.parseInt(rawKey.slice(1), 10)
+                : Number.parseInt(rawKey, 10);
+            if (num >= 1 && /^#[0-9a-f]{3,8}$/i.test(rawVal)) {
+                colors[num] = rawVal;
+            }
+        }
+    }
+    return colors;
+}
+
 export function parseLrc(lrc: string): LyricLine[] {
     if (!lrc) return [];
     const lines = lrc.split(/\r?\n/);
@@ -69,14 +95,18 @@ export function parseLrc(lrc: string): LyricLine[] {
         const [, minutes, seconds, matchedText] = match;
         const time = parseTimestamp(minutes, seconds);
 
-        let singer: 1 | 2 | 3 | undefined;
+        let singer: number | undefined;
+        let isGroup = false;
         let rawText = matchedText;
         const singerMatch = SINGER_PREFIX_REGEX.exec(matchedText);
         if (singerMatch) {
             const tag = singerMatch[1].toLowerCase();
-            if (tag === "v1") singer = 1;
-            else if (tag === "v2") singer = 2;
-            else singer = 3;
+            if (tag === "both" || tag === "all" || tag === "v1+v2") {
+                isGroup = true;
+            } else if (tag.startsWith("v")) {
+                const parsedNum = Number.parseInt(tag.slice(1), 10);
+                if (parsedNum >= 1) singer = parsedNum;
+            }
             rawText = singerMatch[2];
         }
 
@@ -91,6 +121,7 @@ export function parseLrc(lrc: string): LyricLine[] {
                 time,
                 text: joinedText || "···",
                 ...(singer ? { singer } : {}),
+                ...(isGroup ? { isGroup: true } : {}),
                 words,
             });
             trailingEnds.push(trailingEndTime);
@@ -100,6 +131,7 @@ export function parseLrc(lrc: string): LyricLine[] {
                 time,
                 text: cleanText || "···",
                 ...(singer ? { singer } : {}),
+                ...(isGroup ? { isGroup: true } : {}),
             });
             trailingEnds.push(null);
         }
@@ -128,28 +160,46 @@ export function parseLrc(lrc: string): LyricLine[] {
     return lyrics;
 }
 
-export function serializeEnhancedLrc(lyrics: LyricLine[]): string {
+export function serializeEnhancedLrc(
+    lyrics: LyricLine[],
+    singerColors?: Record<number, string>
+): string {
     const sorted = [...lyrics].sort((a, b) => a.time - b.time);
+    const outLines: string[] = [];
 
-    return sorted
-        .map((line) => {
-            const parts: string[] = [`[${formatLrcTimestamp(line.time)}]`];
+    if (singerColors) {
+        const entries = Object.entries(singerColors)
+            .map(([k, v]) => [Number(k), v.trim()] as const)
+            .filter(([num, hex]) => num >= 1 && /^#[0-9a-f]{3,8}$/i.test(hex))
+            .sort(([a], [b]) => a - b);
+        if (entries.length > 0) {
+            outLines.push(
+                `[matify-colors: ${entries.map(([n, hex]) => `v${n}=${hex}`).join(",")}]`
+            );
+        }
+    }
 
-            if (line.singer !== undefined) {
-                parts.push(`v${line.singer}:`);
-            }
+    for (const line of sorted) {
+        const parts: string[] = [`[${formatLrcTimestamp(line.time)}]`];
 
-            if (line.words && line.words.length > 0) {
-                const wordsStr = line.words
-                    .map((w) => `<${formatLrcTimestamp(w.start)}>${w.text}`)
-                    .join(" ");
-                const lastWord = line.words[line.words.length - 1];
-                parts.push(`${wordsStr} <${formatLrcTimestamp(lastWord.end)}>`);
-            } else {
-                parts.push(line.text);
-            }
+        if (line.isGroup) {
+            parts.push("both:");
+        } else if (line.singer !== undefined) {
+            parts.push(`v${line.singer}:`);
+        }
 
-            return parts.join(" ");
-        })
-        .join("\n");
+        if (line.words && line.words.length > 0) {
+            const wordsStr = line.words
+                .map((w) => `<${formatLrcTimestamp(w.start)}>${w.text}`)
+                .join(" ");
+            const lastWord = line.words[line.words.length - 1];
+            parts.push(`${wordsStr} <${formatLrcTimestamp(lastWord.end)}>`);
+        } else {
+            parts.push(line.text);
+        }
+
+        outLines.push(parts.join(" "));
+    }
+
+    return outLines.join("\n");
 }

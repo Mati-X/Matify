@@ -2,17 +2,20 @@ export interface LyricWord {
     start: number;
     end: number;
     text: string;
+    isBackground?: boolean;
 }
 
 export interface LyricLine {
     time: number;
     text: string;
-    singer?: 1 | 2 | 3;
+    singer?: number;
+    isGroup?: boolean;
     words?: LyricWord[];
 }
 
 const LINE_TAG_REGEX = /^\[(\d{1,3}):(\d{2}(?:\.\d+)?)\]\s*(.*)$/;
-const SINGER_PREFIX_REGEX = /^(v[123]|v1\+v2|both):\s*(.*)$/i;
+const SINGER_COLORS_META_REGEX = /^\[matify-colors:\s*([^\]]+)\]$/i;
+const SINGER_PREFIX_REGEX = /^(v\d+|v1\+v2|both|all):\s*(.*)$/i;
 const WORD_TAG_REGEX = /<(\d{1,3}):(\d{2}(?:\.\d+)?)>/g;
 const DEFAULT_LAST_WORD_DURATION = 1.5;
 const MAX_LAST_WORD_DURATION = 3.0;
@@ -32,6 +35,7 @@ function parseLineWords(rawText: string): {
 
     const words: LyricWord[] = [];
     let trailingEndTime: number | null = null;
+    let parenDepth = 0;
 
     for (let i = 0; i < matches.length; i++) {
         const match = matches[i];
@@ -47,7 +51,11 @@ function parseLineWords(rawText: string): {
             continue;
         }
 
-        words.push({ start, end: start, text: wordText });
+        const isBackground = parenDepth > 0 || wordText.startsWith("(");
+        parenDepth += (wordText.match(/\(/g)?.length ?? 0) - (wordText.match(/\)/g)?.length ?? 0);
+        parenDepth = Math.max(0, parenDepth);
+
+        words.push({ start, end: start, text: wordText, ...(isBackground ? { isBackground: true } : {}) });
     }
 
     for (let i = 0; i < words.length - 1; i++) {
@@ -55,6 +63,26 @@ function parseLineWords(rawText: string): {
     }
 
     return { words, trailingEndTime };
+}
+
+export function parseSingerColors(lrcText: string): Record<number, string> {
+    const colors: Record<number, string> = {};
+    if (!lrcText) return colors;
+    for (const line of lrcText.split(/\r?\n/)) {
+        const match = SINGER_COLORS_META_REGEX.exec(line.trim());
+        if (!match) continue;
+        for (const pair of match[1].split(",")) {
+            const [rawKey, rawVal] = pair.split("=").map((s) => s?.trim());
+            if (!rawKey || !rawVal) continue;
+            const num = rawKey.toLowerCase().startsWith("v")
+                ? Number.parseInt(rawKey.slice(1), 10)
+                : Number.parseInt(rawKey, 10);
+            if (num >= 1 && /^#[0-9a-f]{3,8}$/i.test(rawVal)) {
+                colors[num] = rawVal;
+            }
+        }
+    }
+    return colors;
 }
 
 export function parseLrc(lrcText: string): LyricLine[] {
@@ -70,14 +98,18 @@ export function parseLrc(lrcText: string): LyricLine[] {
         const [, minutes, seconds, matchedText] = match;
         const time = parseTimestamp(minutes, seconds);
 
-        let singer: 1 | 2 | 3 | undefined;
+        let singer: number | undefined;
+        let isGroup = false;
         let rawText = matchedText;
         const singerMatch = SINGER_PREFIX_REGEX.exec(matchedText);
         if (singerMatch) {
             const tag = singerMatch[1].toLowerCase();
-            if (tag === "v1") singer = 1;
-            else if (tag === "v2") singer = 2;
-            else singer = 3;
+            if (tag === "both" || tag === "all" || tag === "v1+v2") {
+                isGroup = true;
+            } else if (tag.startsWith("v")) {
+                const parsedNum = Number.parseInt(tag.slice(1), 10);
+                if (parsedNum >= 1) singer = parsedNum;
+            }
             rawText = singerMatch[2];
         }
 
@@ -92,6 +124,7 @@ export function parseLrc(lrcText: string): LyricLine[] {
                 time,
                 text: joinedText || "···",
                 ...(singer ? { singer } : {}),
+                ...(isGroup ? { isGroup: true } : {}),
                 words,
             });
             trailingEnds.push(trailingEndTime);
@@ -101,6 +134,7 @@ export function parseLrc(lrcText: string): LyricLine[] {
                 time,
                 text: cleanText || "···",
                 ...(singer ? { singer } : {}),
+                ...(isGroup ? { isGroup: true } : {}),
             });
             trailingEnds.push(null);
         }

@@ -6,7 +6,7 @@ import { db } from "../db/index";
 import { favorites, playbackHistory, tracks, artists } from "../db/schema";
 import { s3client } from "../lib/s3";
 import { redis } from "../lib/redis";
-import { LyricLine, parseLrc } from "../utils/lyricsParser";
+import { LyricLine, parseLrc, parseSingerColors } from "../utils/lyricsParser";
 import { requireAdmin } from "../utils/requireAdmin";
 
 export async function tracksRoutes(app: FastifyInstance) {
@@ -221,11 +221,13 @@ export async function tracksRoutes(app: FastifyInstance) {
         }
 
         let parsed: LyricLine[] = [];
+        let singerColors: Record<number, string> = {};
         if (track.syncedLyrics) {
             parsed = parseLrc(track.syncedLyrics);
+            singerColors = parseSingerColors(track.syncedLyrics);
         }
 
-        return { lyrics: track, parsed };
+        return { lyrics: track, parsed, singerColors };
     });
 
     app.put("/:id/lyrics", { preHandler: requireAdmin }, async (req, res) => {
