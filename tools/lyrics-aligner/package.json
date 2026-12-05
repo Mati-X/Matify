@@ -1,0 +1,9 @@
+{
+  "name": "@matify/lyrics-aligner",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev": ".venv/bin/python -u worker_daemon.py",
+    "build": "true"
+  }
+}

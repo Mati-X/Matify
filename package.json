@@ -5,10 +5,11 @@
   "packageManager": "npm@11.19.0",
   "workspaces": [
     "services/*",
-    "packages/*"
+    "packages/*",
+    "tools/*"
   ],
   "scripts": {
-    "dev": "turbo dev",
+    "dev": "docker compose up -d && turbo dev",
     "build": "turbo build"
   },
   "devDependencies": {

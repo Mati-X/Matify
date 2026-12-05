@@ -159,9 +159,10 @@ async function processAudioJob(job: { filename: string; s3Key: string; uploadedA
         console.log(`[Worker:Audio] Znaleziono tekst zsynchronizowany dla: "${title}"`);
     }
 
-    await pool.query(
+    const insertResult = await pool.query<{ id: string }>(
         `INSERT INTO tracks (title, artist, album, track_number, duration_ms, lufs_integrated, hls_manifest_url, raw_s3_key, synced_lyrics, plain_lyrics, cover_url, color_palette)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+         RETURNING id`,
         [
             title,
             artist,
@@ -178,7 +179,13 @@ async function processAudioJob(job: { filename: string; s3Key: string; uploadedA
         ]
     );
 
-    console.log(`[Worker:Audio] Pomyślnie zapisano: "${title}" | "${artist}"`);
+    const insertedId = insertResult.rows[0]?.id;
+    console.log(`[Worker:Audio] Pomyślnie zapisano: "${title}" | "${artist}" (${insertedId})`);
+
+    if (insertedId && lyrics?.syncedLyrics) {
+        await pool.query("SELECT pg_notify('lyrics_align', $1)", [insertedId]);
+        console.log(`[Worker:Audio] Wysłano powiadomienie lyrics_align dla ${insertedId}`);
+    }
 
     await fs.rm(inputPath, { force: true });
     await fs.rm(outputDir, { recursive: true, force: true });
