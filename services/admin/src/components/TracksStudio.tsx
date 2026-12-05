@@ -1,8 +1,9 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { Track } from "@matify/types";
-import { Check, Film, ImagePlus, Search, Trash2 } from "lucide-react";
+import { Check, Film, ImagePlus, Search, SlidersHorizontal, Trash2 } from "lucide-react";
 import { deleteTrack, updateLyrics, updateTrack, uploadMotionCover, uploadTrackCover } from "../api/admin.ts";
 import { ConfirmDialog } from "./ConfirmDialog.tsx";
+import LyricsComposer from "./LyricsComposer.tsx";
 
 interface TracksStudioProps {
     tracks: Track[];
@@ -31,6 +32,7 @@ export function TracksStudio({ tracks, onRefresh }: TracksStudioProps) {
     const [uploadingAsset, setUploadingAsset] = useState<"cover" | "motion" | null>(null);
     const [statusMsg, setStatusMsg] = useState<string | null>(null);
     const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+    const [isComposerOpen, setIsComposerOpen] = useState(false);
 
     const coverInputRef = useRef<HTMLInputElement>(null);
     const motionInputRef = useRef<HTMLInputElement>(null);
@@ -454,13 +456,23 @@ export function TracksStudio({ tracks, onRefresh }: TracksStudioProps) {
                             </section>
 
                             <section className="flex flex-col gap-1.5">
-                                <div className="flex items-baseline justify-between">
+                                <div className="flex items-center justify-between gap-2">
                                     <label htmlFor={lyricsId} className="text-xs font-medium text-zinc-300">
                                         Synced lyrics (LRC)
                                     </label>
-                                    <span className="font-mono text-[10px] text-zinc-500">
-                                        [mm:ss.xx] timestamp format
-                                    </span>
+                                    <div className="flex items-center gap-3">
+                                        <span className="font-mono text-[10px] text-zinc-500">
+                                            [mm:ss.xx] timestamp format
+                                        </span>
+                                        <button
+                                            type="button"
+                                            onClick={() => setIsComposerOpen(true)}
+                                            className="inline-flex items-center gap-1.5 rounded-md border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-xs font-medium text-zinc-200 hover:bg-zinc-800"
+                                        >
+                                            <SlidersHorizontal className="h-3.5 w-3.5" />
+                                            Open Composer
+                                        </button>
+                                    </div>
                                 </div>
                                 <textarea
                                     id={lyricsId}
@@ -483,6 +495,18 @@ export function TracksStudio({ tracks, onRefresh }: TracksStudioProps) {
                         onConfirm={executeDelete}
                         onClose={() => setConfirmDeleteOpen(false)}
                     />
+
+                    {isComposerOpen && (
+                        <LyricsComposer
+                            track={selected}
+                            initialLrc={form.syncedLyrics}
+                            onApply={(newLrc) => {
+                                setForm((prev) => ({ ...prev, syncedLyrics: newLrc }));
+                                setIsComposerOpen(false);
+                            }}
+                            onClose={() => setIsComposerOpen(false)}
+                        />
+                    )}
                 </div>
             ) : (
                 <div className="flex items-center justify-center h-full text-xs text-zinc-500">
