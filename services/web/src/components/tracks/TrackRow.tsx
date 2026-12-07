@@ -5,6 +5,7 @@ import { formatDate, formatDuration } from "../../utils/trackFormatters.ts";
 import { ArtistLinks } from "./ArtistLinks.tsx";
 import { type TrackListItem, type VariantConfig } from "./trackListConfig.ts";
 import {useLibraryStore} from "../../store/useLibraryStore.ts";
+import { WaterButton } from "../ui/WaterButton.tsx";
 import {useAuthStore} from "../../store/useAuthStore.ts";
 
 interface TrackRowProps {
@@ -149,8 +150,8 @@ export function TrackRow({
 
             <div onClick={(e) => e.stopPropagation()} className="flex items-center justify-end gap-2">
                 {renderActions?.(track,index)}
-                <button
-                    type="button"
+                <WaterButton
+                    iconEcho
                     aria-label={isLiked ? "Remove from favorites" : "Add to favorites"}
                     onClick={() => requireAuth(() => toggleFavorite(track.id))}
                     className={`p-1.5 rounded-md hover:bg-white/10 transition-opacity ${
@@ -160,7 +161,7 @@ export function TrackRow({
                     }`}
                 >
                     <Heart className="w-4 h-4" fill={isLiked ? "currentColor" : "none"} />
-                </button>
+                </WaterButton>
                 <button
                     type="button"
                     aria-label={`More actions for ${track.title}`}

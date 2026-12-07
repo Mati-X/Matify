@@ -1,5 +1,6 @@
 import { Play, Pause, SkipBack, SkipForward, Shuffle, Repeat, Repeat1 } from "lucide-react";
 import type { RepeatMode } from "../../store/usePlayerStore";
+import { WaterButton } from "../ui/WaterButton";
 
 interface ControlsProps {
   isPlaying: boolean;
@@ -42,9 +43,9 @@ export function Controls({
         <SkipBack className="w-6 h-6 fill-current" />
       </button>
 
-      <button
+      <WaterButton
         onClick={onTogglePlay}
-        className="p-3.5 bg-white text-black rounded-full hover:scale-105 active:scale-95 transition-transform shadow-lg cursor-pointer"
+        className="p-3.5 bg-white text-black rounded-full hover:scale-105 shadow-lg cursor-pointer"
         title={isPlaying ? "Pause" : "Play"}
       >
         {isPlaying ? (
@@ -52,7 +53,7 @@ export function Controls({
         ) : (
           <Play className="w-6 h-6 fill-current translate-x-0.5" />
         )}
-      </button>
+      </WaterButton>
 
       <button
         onClick={onNext}
