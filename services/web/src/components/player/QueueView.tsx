@@ -2,6 +2,7 @@ import { X } from "lucide-react";
 import { usePlayerStore } from "../../store/usePlayerStore.ts";
 import { useUIStore } from "../../store/useUIStore.ts";
 import TrackList from "../tracks/TrackList.tsx";
+import { SpatialGlass } from "../ui/SpatialGlass.tsx";
 
 export default function QueueView() {
     const currentTrack = usePlayerStore((state) => state.currentTrack);
@@ -16,18 +17,29 @@ export default function QueueView() {
     const nextFromContext = queue.slice(queueIndex + 1);
 
     return (
-        <aside className="flex flex-col w-96 shrink-0 h-full border-l border-neutral-800 bg-neutral-950 overflow-y-auto">
-            <div className="flex items-center justify-between px-4 py-3 border-b border-neutral-800/80 sticky top-0 z-20 bg-neutral-950/95 backdrop-blur-md">
-                <h2 className="text-base font-bold text-white">Queue</h2>
-                <button
-                    type="button"
-                    onClick={closeQueue}
-                    className="p-1 text-neutral-400 hover:text-white transition-colors"
-                    aria-label="Close queue"
+        <aside className="fixed top-0 right-0 bottom-[85px] z-40 w-96 border-l border-white/10 overflow-hidden">
+            <SpatialGlass className="h-full w-full" contentClassName="flex flex-col">
+                <div className="flex items-center justify-between px-4 py-3 border-b border-white/10 shrink-0">
+                    <h2 className="text-base font-bold text-white">Queue</h2>
+                    <button
+                        type="button"
+                        onClick={closeQueue}
+                        className="p-1 text-neutral-400 hover:text-white transition-colors"
+                        aria-label="Close queue"
+                    >
+                        <X className="w-4 h-4" />
+                    </button>
+                </div>
+
+                <div
+                    className="flex-1 overflow-y-auto pt-2"
+                    style={{
+                        maskImage:
+                            "linear-gradient(to bottom, transparent 0%, black 20px, black 100%)",
+                        WebkitMaskImage:
+                            "linear-gradient(to bottom, transparent 0%, black 20px, black 100%)",
+                    }}
                 >
-                    <X className="w-4 h-4" />
-                </button>
-            </div>
 
             {currentTrack && (
                 <div className="pt-4">
@@ -96,6 +108,8 @@ export default function QueueView() {
                     Queue is empty
                 </div>
             )}
+                </div>
+            </SpatialGlass>
         </aside>
     );
 }

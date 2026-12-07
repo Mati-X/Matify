@@ -89,22 +89,19 @@ function App() {
     }, [closeFullscreen]);
 
     return (
-        <div className="h-screen bg-neutral-950 flex flex-col text-white overflow-hidden">
+        <div className="relative h-screen bg-neutral-950 flex text-white overflow-hidden">
             <AudioEngine/>
-            <div className="flex flex-1 overflow-hidden">
-                <SideBar/>
-                <div className="flex flex-col flex-1 min-w-0 relative">
-                    <TabBar/>
-                    <main className="flex-1 flex overflow-y-auto">
-                        {renderTabContent(activeTab)}
+            <SideBar/>
+            <div className="flex flex-col flex-1 min-w-0 relative h-full">
+                <TabBar/>
+                <main className="flex-1 flex overflow-y-auto pb-28">
+                    {renderTabContent(activeTab)}
+                </main>
 
-                    </main>
-
-                    {isSearching && <SearchView/>}
-                    {isLyricsOpen && !isFullscreen && <LyricsView/>}
-                </div>
-                {isQueueOpen && <QueueView/>}
+                {isSearching && <SearchView/>}
+                {isLyricsOpen && !isFullscreen && <LyricsView/>}
             </div>
+            {isQueueOpen && <QueueView/>}
             <PlayerBar/>
             {isFullscreen && <LyricsView isFullscreen/>}
             {isAuthModalOpen && <AuthModal/>}

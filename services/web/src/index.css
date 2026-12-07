@@ -1,6 +1,16 @@
 @import "tailwindcss";
 @source "../../../packages/media/src";
 
+@property --track-accent {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #10b981;
+}
+
+:root {
+  transition: --track-accent 700ms ease;
+}
+
 body {
   @apply bg-neutral-950 text-white antialiased overflow-x-hidden;
 }

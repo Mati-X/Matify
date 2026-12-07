@@ -3,7 +3,8 @@ import { usePlayerStore } from "../../store/usePlayerStore";
 import { useAuthStore } from "../../store/useAuthStore";
 import { EQ_BANDS, useEqualizerStore } from "../../store/useEqualizerStore";
 import { recordPlay } from "../../api/tracks";
-import { useHlsAudio } from "@matify/media";
+import { setAudioAnalyser } from "../../utils/audioAnalyserBridge";
+import {useHlsAudio, usePrefersReducedMotion} from "@matify/media";
 
 export const AudioEngine = () => {
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -11,6 +12,8 @@ export const AudioEngine = () => {
   const sourceRef = useRef<MediaElementAudioSourceNode | null>(null);
   const preampRef = useRef<GainNode | null>(null);
   const filtersRef = useRef<BiquadFilterNode[]>([]);
+  const analyserRef = useRef<AnalyserNode | null>(null);
+  const masterGainRef = useRef<GainNode | null>(null);
 
   const enabled = useEqualizerStore((state) => state.enabled);
   const preamp = useEqualizerStore((state) => state.preamp);
@@ -24,6 +27,8 @@ export const AudioEngine = () => {
   const handleTrackEnded = usePlayerStore((state) => state.handleTrackEnded);
   const setProgress = usePlayerStore((state) => state.setProgress);
   const seekRequest = usePlayerStore((state) => state.seekRequest);
+
+  const reducedMotion = usePrefersReducedMotion();
 
   useEffect(() => {
     if (!currentTrack?.id || !useAuthStore.getState().token) return;
@@ -44,8 +49,15 @@ export const AudioEngine = () => {
     if (!audio || audioCtxRef.current) return;
 
     const ctx = new AudioContext();
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 256;
+    analyser.smoothingTimeConstant = 0.45;
+    analyser.minDecibels = -85;
+    analyser.maxDecibels = -22;
     const source = ctx.createMediaElementSource(audio);
     const preampNode = ctx.createGain();
+    const masterGainNode = ctx.createGain();
+    masterGainNode.gain.value = isMuted ? 0 : Math.pow(volume, 1.5) * 0.2;
     const filters = EQ_BANDS.map((band) => {
       const filter = ctx.createBiquadFilter();
       filter.type = "peaking";
@@ -60,8 +72,13 @@ export const AudioEngine = () => {
       prevNode.connect(filter);
       prevNode = filter;
     }
-    prevNode.connect(ctx.destination);
+    prevNode.connect(analyser);
 
+    analyser.connect(masterGainNode);
+    masterGainNode.connect(ctx.destination);
+    analyserRef.current = analyser;
+    masterGainRef.current = masterGainNode;
+    setAudioAnalyser(analyser);
     audioCtxRef.current = ctx;
     sourceRef.current = source;
     preampRef.current = preampNode;
@@ -93,6 +110,46 @@ export const AudioEngine = () => {
     }
   }, [isPlaying]);
 
+  useEffect(() => {
+    const rootStyle = document.documentElement.style;
+    const analyser = analyserRef.current;
+
+    if(!isPlaying || reducedMotion || !analyser) {
+      rootStyle.setProperty("--audio-bass", "0");
+      rootStyle.setProperty("--audio-vocal", "0");
+      return;
+    }
+
+    const data = new Uint8Array(analyser.frequencyBinCount);
+    let smoothBass = 0;
+    let smoothVocal = 0;
+    let rafId = 0;
+
+    const tick = () => {
+      analyser.getByteFrequencyData(data);
+      const rawBass = Math.min(1, ((data[0] + data[1]) / 2 / 255) * 1.45);
+      let rawVocalSum = 0;
+      for (let i = 2; i <= 16; i++) {
+        rawVocalSum += data[i];
+      }
+      const rawVocal = Math.min(1, (rawVocalSum / (15 * 255)) * 1.65);
+      smoothBass = smoothBass * 0.65 + rawBass * 0.35;
+      smoothVocal = smoothVocal * 0.65 + rawVocal * 0.35;
+      rootStyle.setProperty("--audio-bass", smoothBass.toFixed(3));
+      rootStyle.setProperty("--audio-vocal", smoothVocal.toFixed(3));
+      rafId = requestAnimationFrame(tick);
+    }
+
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [isPlaying,reducedMotion]);
+
+  useEffect(() => {
+        const rootStyle = document.documentElement.style;
+        rootStyle.setProperty("--track-accent", currentTrack?.colorPalette?.vibrant || "#10b981")
+      },[currentTrack?.colorPalette]
+    )
+
   // Seek
   useEffect(() => {
     if (audioRef.current && seekRequest) {
@@ -102,10 +159,13 @@ export const AudioEngine = () => {
 
   useEffect(() => {
     const audio = audioRef.current;
-    if (!audio) return;
-
-    audio.volume = Math.pow(volume, 1.5) * 0.2;
-    audio.muted = isMuted;
+    if (audio) {
+      audio.volume = 1;
+      audio.muted = false;
+    }
+    if (masterGainRef.current) {
+      masterGainRef.current.gain.value = isMuted ? 0 : Math.pow(volume, 1.5) * 0.2;
+    }
   }, [volume, isMuted]);
 
   return (

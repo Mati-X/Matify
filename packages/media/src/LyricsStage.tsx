@@ -3,6 +3,7 @@ import { Music2 } from "lucide-react";
 import type { ColorPalette, LyricLine, LyricWord } from "@matify/types";
 import { InstrumentalDots } from "./InstrumentalDots.tsx";
 import { LyricsBackgroundShader } from "./LyricsBackgroundShader.tsx";
+import { usePrefersReducedMotion } from "./usePrefersReducedMotion.ts";
 
 const DEFAULT_SWEEP_GRADIENT =
     "linear-gradient(90deg, rgba(255,255,255,0.98) 0%, rgba(255,255,255,0.98) 38%, rgba(255,255,255,0.3) 62%, rgba(255,255,255,0.3) 100%)";
@@ -93,23 +94,6 @@ export function extractCoverSwatches(palette?: ColorPalette | null): CoverSwatch
 
 function clamp01(value: number): number {
     return value < 0 ? 0 : value > 1 ? 1 : value;
-}
-
-function usePrefersReducedMotion(): boolean {
-    const [reduced, setReduced] = useState(() =>
-        typeof window !== "undefined"
-            ? window.matchMedia("(prefers-reduced-motion: reduce)").matches
-            : false
-    );
-
-    useEffect(() => {
-        const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
-        const onChange = (e: MediaQueryListEvent) => setReduced(e.matches);
-        mq.addEventListener("change", onChange);
-        return () => mq.removeEventListener("change", onChange);
-    }, []);
-
-    return reduced;
 }
 
 interface WordLineProps {

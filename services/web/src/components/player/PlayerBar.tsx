@@ -6,6 +6,8 @@ import { VolumeControl } from "./VolumeControl";
 import LyricsButton from "./LyricsButton.tsx";
 import QueueButton from "./QueueButton.tsx";
 import FullscreenButton from "./FullscreenButton.tsx";
+import { SpatialGlass } from "../ui/SpatialGlass.tsx";
+import { AudioSpectrumGlow } from "./AudioSpectrumGlow.tsx";
 
 export function PlayerBar() {
   const currentTrack = usePlayerStore((state) => state.currentTrack);
@@ -25,35 +27,46 @@ export function PlayerBar() {
   const cycleRepeatMode = usePlayerStore((state) => state.cycleRepeatMode);
 
   return (
-    <div className="w-full shrink-0 z-50 flex flex-col bg-neutral-950/80 backdrop-blur-xl border-t border-neutral-800/80">
-      <ProgressBar
-        currentTime={currentTime}
-        duration={duration}
-        onSeek={seek}
-      />
-      <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-4 p-4">
-        <TrackInfo track={currentTrack} />
-        <Controls
+    <div className="fixed inset-x-0 bottom-0 z-50">
+      <SpatialGlass
+        className="w-full border-t border-white/10"
+        contentClassName="flex flex-col relative"
+      >
+        <AudioSpectrumGlow
           isPlaying={isPlaying}
-          isShuffled={isShuffled}
-          repeatMode={repeatMode}
-          onTogglePlay={togglePlay}
-          onPrev={prevTrack}
-          onNext={nextTrack}
-          onToggleShuffle={toggleShuffle}
-          onCycleRepeat={cycleRepeatMode}
+          accentColor={currentTrack?.colorPalette?.vibrant}
         />
-        <div className="flex items-center gap-4 justify-self-end">
-          <VolumeControl
-              volume={volume}
-              onVolumeChange={setVolume}
-              isMuted={volume === 0}
+        <div className="relative z-10 flex flex-col">
+          <ProgressBar
+            currentTime={currentTime}
+            duration={duration}
+            onSeek={seek}
           />
-          <LyricsButton/>
-          <QueueButton/>
-          <FullscreenButton/>
+        <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-4 px-4 py-3">
+          <TrackInfo track={currentTrack} />
+          <Controls
+            isPlaying={isPlaying}
+            isShuffled={isShuffled}
+            repeatMode={repeatMode}
+            onTogglePlay={togglePlay}
+            onPrev={prevTrack}
+            onNext={nextTrack}
+            onToggleShuffle={toggleShuffle}
+            onCycleRepeat={cycleRepeatMode}
+          />
+          <div className="flex items-center gap-4 justify-self-end">
+            <VolumeControl
+                volume={volume}
+                onVolumeChange={setVolume}
+                isMuted={volume === 0}
+            />
+            <LyricsButton/>
+            <QueueButton/>
+            <FullscreenButton/>
+          </div>
         </div>
-      </div>
+        </div>
+      </SpatialGlass>
     </div>
   );
 }

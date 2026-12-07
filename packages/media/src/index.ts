@@ -77,3 +77,4 @@ export * from "./LyricsBackgroundShader.tsx";
 export * from "./InstrumentalDots.tsx";
 export * from "./LyricsStage.tsx";
 export * from "./CustomSlider.tsx";
+export * from "./usePrefersReducedMotion.ts";

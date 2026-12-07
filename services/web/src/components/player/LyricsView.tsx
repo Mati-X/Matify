@@ -8,6 +8,7 @@ import {
     LyricsBackgroundShader,
     makeSweepGradient,
     mixWithWhite,
+    usePrefersReducedMotion,
     WordByWordLine,
 } from "@matify/media";
 import { ProgressBar } from "./ProgressBar.tsx";
@@ -15,23 +16,6 @@ import { Controls } from "./Controls.tsx";
 
 const DEFAULT_SWEEP_GRADIENT =
     "linear-gradient(90deg, rgba(255,255,255,0.98) 0%, rgba(255,255,255,0.98) 38%, rgba(255,255,255,0.3) 62%, rgba(255,255,255,0.3) 100%)";
-
-function usePrefersReducedMotion(): boolean {
-    const [reduced, setReduced] = useState(() =>
-        typeof window !== "undefined"
-            ? window.matchMedia("(prefers-reduced-motion: reduce)").matches
-            : false
-    );
-
-    useEffect(() => {
-        const mediaQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
-        const onChange = (e: MediaQueryListEvent) => setReduced(e.matches);
-        mediaQuery.addEventListener("change", onChange);
-        return () => mediaQuery.removeEventListener("change", onChange);
-    }, []);
-
-    return reduced;
-}
 
 function LyricsView({ isFullscreen = false }: { isFullscreen?: boolean }) {
     const currentTrack = usePlayerStore((state) => state.currentTrack);
