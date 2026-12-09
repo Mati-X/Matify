@@ -17,6 +17,7 @@ import FavoritesView from "./components/tracks/FavoritesView.tsx";
 import PlaylistView from "./components/tracks/PlaylistView.tsx";
 import UserView from "./components/tracks/UserView.tsx";
 import SettingsView from "./components/settings/SettingsView.tsx";
+import SpatialEffectsLayer from "./components/ui/SpatialEffectsLayer.tsx";
 
 
 function renderTabContent(tab: Tab | undefined) {
@@ -103,6 +104,7 @@ function App() {
             </div>
             {isQueueOpen && <QueueView/>}
             <PlayerBar/>
+            <SpatialEffectsLayer/>
             {isFullscreen && <LyricsView isFullscreen/>}
             {isAuthModalOpen && <AuthModal/>}
         </div>

@@ -7,6 +7,7 @@ import { type TrackListItem, type VariantConfig } from "./trackListConfig.ts";
 import {useLibraryStore} from "../../store/useLibraryStore.ts";
 import { WaterButton } from "../ui/WaterButton.tsx";
 import {useAuthStore} from "../../store/useAuthStore.ts";
+import { emitLightDrop } from "../../utils/spatialEffects.ts";
 
 interface TrackRowProps {
     track: TrackListItem;
@@ -38,9 +39,25 @@ export function TrackRow({
 
     const toggleFavorite = useLibraryStore((state) => state.toggleFavorite);
 
+    const handleRowClick = (e: React.MouseEvent<HTMLDivElement>) => {
+        let x = e.clientX;
+        let y = e.clientY;
+        if (x === 0 && y === 0) {
+            const rect = e.currentTarget.getBoundingClientRect();
+            x = rect.left + rect.width / 2;
+            y = rect.top + rect.height / 2;
+        }
+        emitLightDrop({
+            x,
+            y,
+            color: track.colorPalette?.vibrant ?? color,
+            onImpact: onPlay,
+        });
+    };
+
     return (
         <div
-            onClick={onPlay}
+            onClick={handleRowClick}
             onContextMenu={(e) => {
                 e.preventDefault();
                 onOpenMenu(track, e.clientX, e.clientY);
